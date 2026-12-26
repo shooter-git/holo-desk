@@ -13,7 +13,6 @@ import {
   type Articulation,
   type ArticulationOffer,
   type AudioFile,
-  articulationId,
   type Instrument,
   type Note,
   newId,
@@ -117,7 +116,15 @@ export function pasteTargets(shown: readonly Track[], c: CopiedRegions, onto: st
 }
 
 const same = (a: unknown, b: unknown) => a === b || JSON.stringify(a) === JSON.stringify(b);
-const sameSound = (a: Instrument, b: Instrument) => same(a, b);
+
+/** An instrument's sibling that plays it another way (`violins` and `_pizz`: `violins_pizz`), where it's a pack's. */
+const sibling = (i: Instrument, suffix: string): Instrument | null =>
+  i.type === 'sampler' || i.type === 'performance' ? { type: i.type, pack: i.pack, name: i.name + suffix } : null;
+/** The same pack's instrument, whatever its settings. */
+const samePlayer = (a: Instrument, b: Instrument | null) => {
+  const key = (i: Instrument) => (i.type === 'sampler' || i.type === 'performance' ? `${i.pack} ${i.name}` : null);
+  return !!b && key(a) !== null && key(a) === key(b);
+};
 
 /** What a track's notes were played by: its instrument, and the articulations they name. */
 interface Player {
@@ -143,7 +150,7 @@ class OnTracks {
    */
   notes(from: Player, track: Track, notes: Note[], moved = false): Note[] {
     if (!notes.some((n) => n.art)) return notes;
-    const ids = new Map<string, string | undefined>();
+    const ids = new Map<string, string | null | undefined>();
     let changed = false;
     const out = notes.map((n) => {
       if (!n.art) return n;
@@ -152,7 +159,7 @@ class OnTracks {
       if (id === n.art) return n;
       const { art, ...rest } = n;
       const was = from.articulations.find((a) => a.id === art);
-      if (was && !id) {
+      if (was && id === undefined) {
         const p = this.plain.get(track.id) ?? { track, notes: 0, kinds: new Set<string>() };
         p.notes++;
         p.kinds.add(was.name.toLowerCase());
@@ -171,40 +178,49 @@ class OnTracks {
     return this.lists.get(track.id)?.list ?? track.articulations;
   }
 
-  /** An articulation's id on another track, put in its list if it isn't yet: none when it isn't offered it. */
-  private idOn(from: Player, track: Track, art: string): string | undefined {
+  /**
+   * An articulation's id on another track, put in its list if it isn't yet: none (undefined) when it isn't
+   * offered it, null when its own instrument is that way of playing.
+   */
+  private idOn(from: Player, track: Track, art: string): string | null | undefined {
     const was = from.articulations.find((a) => a.id === art);
     if (!was) return undefined;
     const list = this.listOf(track);
+    const alike = same(from.instrument, track.instrument);
     const kindOf = (a: Articulation) => noteArticulation({ articulations: [a] }, a.id);
     const kind = kindOf(was);
     const offer = kind.suffix ? this.offers(track).find((o) => o.kind === kind.kind) : undefined;
-    // (one left in the list by the instrument the track had before isn't its way of playing now)
-    const stale = (a: Articulation) =>
-      !!offer &&
-      !same(a.instrument, offer.instrument) &&
-      !same(from.instrument, track.instrument) &&
-      !track.regions.some((r) => r.notes.some((n) => n.art === a.id));
+    // whether one in its list is its way of playing: a note there is on it, or it's of the instrument the
+    // track has now (one left by an instrument it had before isn't)
+    const plays = (a: Articulation) => {
+      if (!kind.suffix || track.regions.some((r) => r.notes.some((n) => n.art === a.id))) return true;
+      return samePlayer(a.instrument, offer?.instrument ?? sibling(track.instrument, kind.suffix));
+    };
     // the very same sound is there already (its own track, or one with the same instrument)
-    const has = (a: Articulation) => sameSound(a.instrument, was.instrument) && !stale(a);
+    const has = (a: Articulation) => same(a.instrument, was.instrument) && (alike || plays(a));
     const there = list.find((a) => a.id === art && has(a)) ?? list.find(has);
     if (there) return there.id;
     // the track's own of the same kind (a pack's are known by their kind; any other by its id, or its name)
-    const like = list.filter((a) => kindOf(a).kind === kind.kind && !stale(a));
+    const like = list.filter((a) => kindOf(a).kind === kind.kind && plays(a));
     const own =
       like.find((a) => a.id === art) ??
       like.find((a) => kind.suffix || a.name.trim().toLowerCase() === was.name.trim().toLowerCase());
     if (own) return own.id;
-    if (offer) {
-      const got = articulationId(list, offer);
-      this.lists.set(track.id, { track, list: got.list });
-      return got.id;
-    }
+    if (kind.suffix && kindOf({ ...was, instrument: track.instrument }).kind === kind.kind) return null;
     // (a track with the same instrument plays all it can, also with its pack not read here)
-    if (!sameSound(from.instrument, track.instrument)) return undefined;
-    let id = art;
-    for (let k = 2; list.some((a) => a.id === id); k++) id = `${art}${k}`;
-    this.lists.set(track.id, { track, list: [...list, { ...was, id }] });
+    if (!offer && !alike) return undefined;
+    const id = this.newIdOn(track, offer?.kind ?? art);
+    const got = offer ? { id, name: offer.name, instrument: offer.instrument } : { ...was, id };
+    this.lists.set(track.id, { track, list: [...list, got] });
+    return id;
+  }
+
+  /** An id new to a track: also to its notes, some of which may name one it hasn't got (they'd be on this one). */
+  private newIdOn(track: Track, wanted: string): string {
+    const taken = new Set(this.listOf(track).map((a) => a.id));
+    for (const r of track.regions) for (const n of r.notes) if (n.art) taken.add(n.art);
+    let id = wanted;
+    for (let k = 2; taken.has(id); k++) id = `${wanted}${k}`;
     return id;
   }
 
@@ -233,9 +249,8 @@ function wrongKind(lane: Pick<CopiedLane, 'kind'>, to: Track): string | null {
     : `These are notes: they go on an instrument track, and ${to.name} is an audio track`;
 }
 
-/** A recording's length where it's pasted: as many seconds as it was, whatever the tempo is there. */
-function lengthOf(project: Project, start: number, length: number, seconds: number): number {
-  const from = tickToSeconds(project.tempo, start);
+/** A recording's length where it's pasted, `from` seconds in: as many seconds as it was, whatever the tempo is there. */
+function lengthOf(project: Project, start: number, from: number, length: number, seconds: number): number {
   if (Math.abs(tickToSeconds(project.tempo, start + length) - from - seconds) < 1e-6) return length;
   return Math.max(1, Math.round(secondsToTick(project.tempo, from + seconds) - start));
 }
@@ -297,19 +312,26 @@ export function pasteRegions(
     const wrong = wrongKind(lane, track);
     if (wrong) throw new Error(wrong);
     // where each goes: a recording cut in pieces that play straight on does so at any tempo
-    const places = new Map<Region, { start: number; length: number }>();
+    // (`at`: to the second, so what's rounded to a tick doesn't add up from piece to piece)
+    const places = new Map<Region, { start: number; length: number; at: number }>();
     for (const { region, seconds } of [...lane.regions].sort((a, b) => a.region.start - b.region.start)) {
       let start = region.start + by;
-      // (after the last of those it goes on from)
-      for (const [before, at] of places) {
-        const after = goesOn(c.tempo, before, region);
-        if (after !== null)
-          start = Math.round(secondsToTick(project.tempo, tickToSeconds(project.tempo, at.start) + after));
+      if (!region.audio) {
+        places.set(region, { start, length: region.length, at: 0 });
+        continue;
       }
-      places.set(region, {
-        start,
-        length: region.audio ? lengthOf(project, start, region.length, seconds) : region.length,
-      });
+      let at = tickToSeconds(project.tempo, start);
+      // (after the last of those it goes on from)
+      let before = null;
+      for (const [r, place] of places) {
+        const after = goesOn(c.tempo, r, region);
+        if (after !== null) before = place.at + after;
+      }
+      if (before !== null) {
+        at = before;
+        start = Math.round(secondsToTick(project.tempo, at));
+      }
+      places.set(region, { start, length: lengthOf(project, start, at, region.length, seconds), at });
     }
     for (const { region } of lane.regions) {
       const { start, length } = places.get(region) as { start: number; length: number };

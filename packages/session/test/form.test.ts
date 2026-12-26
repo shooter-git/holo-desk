@@ -285,6 +285,45 @@ describe('the song as heard', () => {
     expect(first({ '64': pedal })?.cc).toEqual({ '64': [[B, 0]] });
   });
 
+  it('begins a pass again with what is nearer to how it began, not with the next section’s value', () => {
+    // bars 1 and 2 again; the lane has moved in bar 2, and has a new value right on bar 3
+    const first = (lane: string, was: number, then: number, length = 3) => {
+      const p = song(3, [
+        { tick: 0, k: 'start' },
+        { tick: 2 * B, k: 'end' },
+      ]);
+      const r = p.tracks[0]?.regions[0];
+      if (!r) throw new Error('no region');
+      r.length = length * B;
+      r.cc = {
+        [lane]: [
+          [B, was],
+          [2 * B, then],
+        ],
+      };
+      return performed(p).tracks[0]?.regions[0]?.cc[lane]?.map(([, v]) => v);
+    };
+    // (a quieter section, or one that turns the wheel up)
+    for (const [lane, was, then] of [
+      ['11', 110, 20],
+      ['1', 0, 100],
+      ['at', 10, 90],
+      ['pb', 0, 4096],
+    ] as const) {
+      expect(first(lane, was, then), lane).toEqual([was]);
+      // (and where the part's edge was dragged in to there: it has notes past it)
+      expect(first(lane, was, then, 2), `${lane}, shortened`).toEqual([was]);
+    }
+    // (a swell on its way back)
+    for (const [lane, was, then] of [
+      ['11', 30, 110],
+      ['1', 100, 20],
+      ['at', 90, 0],
+      ['pb', -4096, 0],
+    ] as const)
+      expect(first(lane, was, then), lane).toEqual([was, then]);
+  });
+
   it('plays ornaments as notes', () => {
     const trill: Note = { t: 0, d: 2 * PPQ, p: 64, v: 90, n: { a: ['tr'] } };
     const notes = realize([trill], { start: 0, tempo: [{ tick: 0, bpm: 120 }], keys: [] });

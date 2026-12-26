@@ -172,6 +172,7 @@ describe('an installed plugin in the engine', () => {
 
   it('among the MIDI effects, is sent the ends its keys have lost, and nothing else is cut', () => {
     const sent: { events: number[][]; reset: boolean }[] = [];
+    let late = false;
     const bridge: HostedBridge = {
       ready: () => true,
       latency: () => 0,
@@ -180,7 +181,7 @@ describe('an installed plugin in the engine', () => {
       start: (_key, _n, e, _channel, _params, _inputs, reset) => {
         const events = Array.from({ length: e?.count ?? 0 }, (_, i) => [e?.offset[i], e?.kind[i], e?.a[i]] as number[]);
         sent.push({ events, reset });
-        return true;
+        return !late;
       },
       finish: () => true,
       events: () => {},
@@ -219,6 +220,20 @@ describe('an installed plugin in the engine', () => {
       ],
       reset: true,
     });
+    // still at the block before, it's sent this one's with the next (the bridge keeps them): not twice, and known
+    late = true;
+    fx.reset();
+    expect(play([0, EV_ON, 72], [0, EV_ON, 76])?.events).toEqual([
+      [0, EV_OFF, 72],
+      [0, EV_ON, 72],
+      [0, EV_ON, 76],
+    ]);
+    late = false;
+    expect(play()).toEqual({ events: [], reset: true });
+    fx.strand();
+    play([0, EV_OFF, 72]);
+    fx.letGo();
+    expect(play()).toEqual({ events: [[0, EV_OFF, 76]], reset: false });
   });
 
   it('is silent where there’s no bridge (a browser, a render on the host)', () => {

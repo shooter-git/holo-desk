@@ -347,12 +347,13 @@ export class HostedMidiEffect {
         output.push(input.offset[i] as number, input.kind[i] as number, input.a[i] as number, input.b[i] as number);
     };
     // not playing here: its notes go on untouched
-    const notes = this.lost.size ? this.withEnds(input) : input;
-    if (!b?.ready(this.key) || !b.events || !b.start(this.key, n, notes, 0, null, null, this.fresh)) {
+    if (!b?.ready(this.key) || !b.events) {
       copy();
       return;
     }
-    this.fresh = false;
+    const notes = this.lost.size ? this.withEnds(input) : input;
+    const started = b.start(this.key, n, notes, 0, null, null, this.fresh);
+    // (not started, still at a block before: the bridge keeps its notes for the next, so it has been sent them)
     for (const key of this.lost) this.down.delete(key);
     this.lost.clear();
     for (let i = 0; i < input.count; i++) {
@@ -362,6 +363,11 @@ export class HostedMidiEffect {
       else continue;
       this.stray.delete(key);
     }
+    if (!started) {
+      copy();
+      return;
+    }
+    this.fresh = false;
     if (!b.finish(this.key, [], n, false)) {
       copy();
       return;

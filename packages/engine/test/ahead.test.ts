@@ -627,7 +627,12 @@ describe('rendering ahead', () => {
     // (a hand on a key there goes on: it's played on the audio thread, wherever the song's part is)
     for (const hand of [false, true]) {
       const [l] = split(there, 1500, 1, [-1, -1], (k, core) => {
-        if (hand && k === 100) core.receive({ type: 'live', events: [0x90, 76, 100, 1] });
+        if (hand && k === 100) core.receive({ type: 'live', events: [0x90, 76, 100, 1, 0xe0, 0, 127, 1] });
+        // (and the wheel is where the hand has it)
+        type Played = { trackOrder: { instruments: { controls: { bend: number } }[] }[] };
+        const [strip] = (core as unknown as Played).trackOrder;
+        if (hand && (k === 199 || k === 210))
+          expect(strip?.instruments[0]?.controls.bend, `at ${k}`).toBeGreaterThan(1);
         if (hand && k === 1250) core.receive({ type: 'live', events: [0x80, 76, 0, 1] });
       }) as [Float32Array];
       expect(peak(l, 150 * AHEAD_BLOCK, 700 * AHEAD_BLOCK)).toBeGreaterThan(0.01);

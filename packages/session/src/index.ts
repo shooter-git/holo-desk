@@ -11,8 +11,9 @@ export * from './drummer.ts';
 export * from './drums.ts';
 export * from './echoloom.ts';
 export * from './fm6.ts';
-// (form.ts's cut helpers stay inside the package)
+// (form.ts's other cut helpers stay inside the package)
 export {
+  endsLane,
   type Pass,
   type PlayMap,
   type PlaysHosted,
@@ -23,6 +24,7 @@ export {
   playedTimes,
   playMap,
   unrollOps,
+  wasLonger,
   withRenders,
   writtenAt,
   writtenSpans,

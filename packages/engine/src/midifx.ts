@@ -433,6 +433,8 @@ class Arpeggiator implements MidiEffect {
       this.sounding = [];
       this.offAt = Number.NaN;
       this.nextBeat = Number.NaN;
+      // (a key the song had down twice is sent one end where it's cut off)
+      for (const [key, presses] of this.presses) if (presses && !this.held.some((x) => x.key === key)) this.forget(key);
       if (playing && this.host.landed?.()) nearest = perFrame * NEAREST;
       // (the song starting: the random mode makes the same choices from there each time, as notes made
       // from it offline do; around a cycle it goes on)

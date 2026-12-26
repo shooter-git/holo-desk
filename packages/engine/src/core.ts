@@ -1883,6 +1883,7 @@ export class EngineCore implements Host {
         if (!this.playing || msg.frame - msg.countIn !== this.pos) {
           this.landed = true;
           this.unheard = true;
+          this.elsewhere = true;
         }
         this.pos = msg.frame - msg.countIn;
         // (where the song begins to sound: at the count-in's start, from further in than it's long)
@@ -1930,6 +1931,9 @@ export class EngineCore implements Host {
         if (this.playing && msg.frame !== this.pos) {
           this.jumped(this.pos, 0, true);
           this.entered(msg.frame, this.frames);
+          // (a new tempo moves the frame, not the place: it's elsewhere only if it was put there just before)
+          if (!msg.same) this.elsewhere = true;
+          else if (!this.unheard) this.elsewhere = false;
           this.unheard = true;
           if (!msg.same) for (const t of this.trackOrder) this.letGoAhead(t);
         }
@@ -2469,13 +2473,7 @@ export class EngineCore implements Host {
         if (before && this.transportFades && wasPlaying(before, e))
           this.joinLate(part, e, frame, e.at, rising ? Math.max(0, rising.length - rising.at) : 0, undefined, true);
       } else if (!unheard) this.joinLate(part, e, frame, e.at, rising?.at, rising?.length);
-      // (one written right here, or a moment later, keeps its onset: all there by then, over a fade at least just
-      // long enough not to click)
-      else {
-        const ahead = e.on - frame;
-        const near = ahead >= -1 && ahead < this.transportFade;
-        this.joinLate(part, e, frame, e.at, 0, near ? Math.max(DECLICK, Math.round(ahead)) : undefined);
-      }
+      else this.joinLate(part, e, frame, e.at, 0);
     }
     // (and what has begun by then for the cycle's next pass; not begun until now, it fades in)
     if (end < Number.POSITIVE_INFINITY)
@@ -2489,7 +2487,9 @@ export class EngineCore implements Host {
 
   /**
    * A planned note that started before a frame (at `at`), sounding from there on (`fade`: fading in, or `out`,
-   * from so far into it, over `length` frames).
+   * from so far into it, over `length` frames). Where the song has just been put, one written right there or a
+   * moment later keeps its onset: it has faded in by then, over at least just long enough not to click. (Anywhere
+   * else the same note can be fading out from before, and the two add up to it over the same length.)
    */
   private joinLate(
     part: PartRuntime,
@@ -2504,6 +2504,10 @@ export class EngineCore implements Host {
     const made = e.make();
     if (!made) return null;
     made.skip(frame - at);
+    if (fade === 0 && !out && length === undefined && this.elsewhere) {
+      const ahead = at + e.on - e.at - frame;
+      if (ahead >= -1 && ahead < this.transportFade) length = Math.max(DECLICK, Math.round(ahead));
+    }
     const v = fade !== undefined && this.transportFades ? this.faded(made, at, fade, out, length) : made;
     part.voices.push(v);
     return v;
@@ -2651,6 +2655,14 @@ export class EngineCore implements Host {
   }
 
   private endSeqNotes(t: TrackNode, offset: number): void {
+    this.endSeqKeys(t, offset);
+    // controllers back to rest so a jump never leaves the pedal down
+    t.events.push(offset, EV_CC, 64, 0);
+    t.events.push(offset, EV_BEND, 0, 0);
+  }
+
+  /** The ends of the notes the song holds on a track. */
+  private endSeqKeys(t: TrackNode, offset: number): void {
     const held = t.seqHeld;
     for (let art = 0; art < held.length; art++) {
       const keys = held[art];
@@ -2658,9 +2670,6 @@ export class EngineCore implements Host {
       for (const key of keys) t.events.push(offset, EV_OFF, key, 0, art);
       keys.clear();
     }
-    // controllers back to rest so a jump never leaves the pedal down
-    t.events.push(offset, EV_CC, 64, 0);
-    t.events.push(offset, EV_BEND, 0, 0);
   }
 
   /**
@@ -2928,6 +2937,8 @@ export class EngineCore implements Host {
 
   /** Whether the song has been put where it is (Play, a locate) since the last block: nothing from there has been heard yet. */
   private unheard = false;
+  /** And it's another place in the music than it was at (a new tempo moves only the frame), until that block has played. */
+  private elsewhere = false;
 
   /** Played live, the song lands on the song frame `at` at the engine's frame `frame`: a recording under way there fades in. */
   private entered(at: number, frame: number): void {
@@ -4584,8 +4595,8 @@ export class EngineCore implements Host {
     if (was === ROLE_OWN && t) {
       for (const inst of t.instruments) inst?.allNotesOff(true);
       t.hosted?.allNotesOff();
-      // (its MIDI effects have the song's keys down, whose ends now come elsewhere. A key a hand has down is still theirs)
-      if (s.role === ROLE_TWIN && t.midiFx.length) this.endSeqNotes(t, 0);
+      // (its MIDI effects have the song's keys down, whose ends now come elsewhere. What a hand holds there, a key or the wheel, is still theirs)
+      if (s.role === ROLE_TWIN && t.midiFx.length) this.endSeqKeys(t, 0);
       else {
         for (const m of t.midiFx) m.fx.reset();
         t.forgetHeld();
@@ -5078,6 +5089,7 @@ export class EngineCore implements Host {
       this.pos = cyc.start;
       this.landed = true;
     }
+    this.elsewhere = this.elsewhere && this.unheard;
     this.unheard = false;
     const startPos = this.pos;
     // (plugins on networked hosts: their song events a lead ahead)

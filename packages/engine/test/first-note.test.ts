@@ -347,6 +347,40 @@ describe('the note where the song is put', () => {
     expect(s.bridge.heard.filter(([, kind, key]) => kind === EV_CC && key === 11).map((e) => e[3])).toEqual([20, 127]);
   });
 
+  it('isn’t given a new value right where a part was cut that takes it further from rest', () => {
+    // (quieter from beat 8 on, and its right edge dragged in to there)
+    const s = studio(120, {
+      notes: [{ t: 9 * PPQ, d: PPQ, p: 60, v: 100 }],
+      length: 8,
+      cc: {
+        11: [
+          [PPQ * 6, 110],
+          [PPQ * 8, 20],
+        ],
+      },
+    });
+    s.cycle(4, 8);
+    s.play(4);
+    s.run((s.exact(8) - s.exact(4)) * 1.4);
+    expect(s.bridge.heard.filter(([, kind, key]) => kind === EV_CC && key === 11).map((e) => e[3])).toEqual([110]);
+  });
+
+  it('has a lane’s values on one tick in the order they were drawn, a part’s last before the next one’s first', () => {
+    const t = newTrack('Keys', { type: 'synth', preset: 'Soft Keys' });
+    const lane = (...points: [number, number][]) => ({ 11: points });
+    const note = (tick: number) => ({ t: tick, d: PPQ, p: 60, v: 100 });
+    // (the second drawn first; the first was longer once, and has two values on its end)
+    t.regions = [
+      { ...newRegion(4 * PPQ, 4 * PPQ), notes: [], cc: lane([0, 70], [0, 90]) },
+      { ...newRegion(0, 4 * PPQ), notes: [note(5 * PPQ)], cc: lane([PPQ, 60], [4 * PPQ, 40], [4 * PPQ, 110]) },
+    ];
+    const p = newProject('Order');
+    const rows = compileTrack(t, compileTempo(p, 48000));
+    const values: number[] = [];
+    for (let i = 0; i < rows.length; i += 5) if (rows[i + 1] === EV_CC) values.push(rows[i + 3] as number);
+    expect(values).toEqual([60, 40, 110, 70, 90]);
+  });
+
   it('is at its own frame while the song plays on, as it always was', () => {
     for (const bpm of TEMPOS) {
       const s = studio(bpm);
@@ -798,6 +832,30 @@ describe('what plays along with the song', () => {
     }
   });
 
+  it('still starts each latched chord afresh after a Stop between the ends of two notes on one key', () => {
+    const notes = [
+      { t: 0, d: 2 * PPQ, p: 60, v: 100 },
+      { t: PPQ, d: 2 * PPQ, p: 60, v: 100 },
+    ];
+    const s = studio(120, { notes, fx: 'arpeggiator', set: { latch: 1 } });
+    s.play(0);
+    s.run(s.frame(2.5));
+    s.stop();
+    s.run(BLOCK * 4);
+    s.play(8);
+    for (const chord of [
+      [48, 52, 55],
+      [50, 53, 57],
+    ]) {
+      for (const kind of [0x90, 0x80])
+        for (const key of chord) {
+          s.core.receive({ type: 'live', events: [kind, key, kind === 0x90 ? 100 : 0, 1] });
+          s.run(6000);
+        }
+      expect(new Set(s.run(48000))).toEqual(new Set(chord));
+    }
+  });
+
   it('is on the beat after its Rate is changed as it plays', () => {
     for (const [from, to, beats] of [
       [3, 1, 0.5],
@@ -1173,6 +1231,34 @@ describe('a Performance part around a cycle', () => {
       s.play(s.frame(4));
       s.run(SR / 4);
       expect(s.out[late + 80] as number, `${late} frames after`).toBeCloseTo(s.out[4000] as number, 3);
+    }
+  });
+
+  it('keeps its onset where the song is put on the cycle’s end, or just before it', () => {
+    for (const early of [0, 192]) {
+      const s = part(120, 1800, [low(4, 1)]);
+      s.core.transportFades = true;
+      s.cycle(4, 8);
+      s.play(s.frame(6));
+      s.run(SR / 10);
+      s.core.receive({ type: 'locate', frame: s.frame(8) - early });
+      const from = s.out.length;
+      s.run(SR / 8);
+      expect(s.out[from + early + 80] as number, `${early} before`).toBeCloseTo(s.out[from + 4000] as number, 3);
+    }
+  });
+
+  it('is as loud as ever through a new tempo as it begins', () => {
+    for (const early of [30, 200, 400, 600]) {
+      const s = part(120, 1800, [low(8, 2)]);
+      s.core.transportFades = true;
+      s.play(s.frame(6));
+      const blocks = Math.ceil((s.frame(8) - s.frame(6) - early) / BLOCK);
+      s.run(blocks * BLOCK);
+      s.core.receive({ type: 'locate', frame: s.frame(6) + blocks * BLOCK + 5, same: true });
+      s.run(SR / 4);
+      const most = Math.max(...s.out);
+      expect(most / (s.out.at(-1) as number), `${early} before it`).toBeLessThan(1.01);
     }
   });
 

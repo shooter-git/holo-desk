@@ -1146,6 +1146,9 @@ class TrackNode extends Strip {
   hostedOutputs: { pair: number; bus: string }[] = [];
   hostedStarted = false;
   hostedList: EventList | null = null;
+  /** The keys its plugin has been sent a start of and no end, and whether they're to be let go at the next block. */
+  readonly hostedHeld = new Set<number>();
+  hostedLetGo = false;
   midiFx: MidiFxSlot[] = [];
   seq: Float64Array<ArrayBufferLike> = new Float64Array(0);
   cursor = 0;
@@ -1866,7 +1869,10 @@ export class EngineCore implements Host {
       // a MIDI effect in or out of the way (added, removed, bypassed): a note's end would now take
       // another road than its start did and miss what it became (a harmony, a transposed note, an
       // arpeggio's step) and that would ring on, so what's sounding is let go
-      if (chainKey(node.midiFx) !== chain) for (const i of node.instruments) i?.allNotesOff(false);
+      if (chainKey(node.midiFx) !== chain) {
+        for (const i of node.instruments) i?.allNotesOff(false);
+        node.hostedLetGo = node.hosted !== null;
+      }
       node.spec = spec;
       next.set(spec.num, node);
       order.push(node);
@@ -3233,18 +3239,43 @@ export class EngineCore implements Host {
       if (!h || !t.hostedFeed || !h.here) continue;
       feeds ??= new Map();
       const list = feeds.get(h.key) ?? [];
-      list.push({ events: this.midiThrough(t, n, true), channel: h.channel });
+      list.push({ events: this.hostedNotes(t, n, true), channel: h.channel });
       feeds.set(h.key, list);
       t.hostedStarted = true;
     }
     for (const t of this.trackOrder) {
       const h = t.hosted;
       if (!h || t.hostedFeed || (ownedOnly && t.role !== ROLE_OWN) || !h.here) continue;
-      const list = this.midiThrough(t, n, true);
+      const list = this.hostedNotes(t, n, true);
       h.start(list, n, feeds?.get(h.key));
       t.hostedStarted = true;
       t.hostedList = list;
     }
+  }
+
+  /**
+   * What an installed plugin plays this block. It's told of notes alone (the built-in instruments let go of
+   * all they sound by themselves): when a MIDI effect before it has come or gone, each note it still holds
+   * is ended, before what the block brings.
+   */
+  private hostedNotes(t: TrackNode, n: number, song: boolean): EventList {
+    const list = this.midiThrough(t, n, song);
+    const held = t.hostedHeld;
+    let ended = 0;
+    if (t.hostedLetGo) {
+      t.hostedLetGo = false;
+      for (const key of held) {
+        list.push(-1, EV_OFF, key, 0);
+        ended++;
+      }
+      held.clear();
+      for (let i = 0; i < list.count && (list.offset[i] as number) < 0; i++) list.offset[i] = 0;
+    }
+    for (let i = ended; i < list.count; i++) {
+      if (list.kind[i] === EV_ON) held.add(list.a[i] as number);
+      else if (list.kind[i] === EV_OFF) held.delete(list.a[i] as number);
+    }
+    return list;
   }
 
   /** Where the song is, as plugins see it. */
@@ -3283,7 +3314,7 @@ export class EngineCore implements Host {
     t.clear(n);
     if (t.hosted) {
       // started before the strips played (startHosted), or now: a twin, a block without the pre-pass
-      if (!t.hostedStarted && song && !t.hostedFeed) t.hosted.start(this.midiThrough(t, n, song), n);
+      if (!t.hostedStarted && song && !t.hostedFeed) t.hosted.start(this.hostedNotes(t, n, song), n);
       t.hostedStarted = false;
       t.hostedList = null;
       if (!t.hostedFeed) t.hosted.finish(t.l, t.r, n);

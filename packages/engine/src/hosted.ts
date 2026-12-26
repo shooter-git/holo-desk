@@ -80,7 +80,10 @@ export interface HostedBridge {
    * live is heard that late. Absent or 0: it plays here.
    */
   ahead?(key: string): number;
-  /** The notes and controllers it played this block (a MIDI effect's), into `out`. */
+  /**
+   * The notes and controllers a MIDI effect has played, into `out`, asked for after each block started: first
+   * those of a block it answered too late (at the block's start), then this one's, if `finish` had it in time.
+   */
   events?(key: string, out: { push(offset: number, kind: number, a: number, b: number): void }): void;
 }
 
@@ -265,8 +268,25 @@ export class HostedEffect {
 }
 
 /**
+ * Blocks in a row an installed MIDI effect may leave unanswered (some 85 ms) before the notes go on without it,
+ * until it answers again.
+ */
+const PATIENCE = 32;
+const NO_SOUND: Float32Array[] = [];
+
+/** Where a MIDI effect's notes go. */
+interface EventSink {
+  push(offset: number, kind: number, a: number, b: number): void;
+}
+
+/**
  * An installed plugin among a track's MIDI effects: the block's notes go through it and what it plays
  * comes back as the next effect's (or the instrument's) notes, in the same block.
+ *
+ * One that's late has its answer with its next (the bridge keeps it), so nothing is passed on for it: a key's
+ * start gone past it would never end, as its end becomes another key's in the effect. Where it isn't playing,
+ * or hasn't answered for long, the notes go past it untouched: what went past is ended by its own keys' ends,
+ * and what the effect had sounding when it went is ended there.
  */
 export class HostedMidiEffect {
   readonly key: string;
@@ -285,6 +305,11 @@ export class HostedMidiEffect {
     return this.host.hosted?.ready(this.key) ?? false;
   }
 
+  /** It owes an answer: its track is played until it's here (a key struck as the song stands still). */
+  busy(): boolean {
+    return this.quiet > 0;
+  }
+
   /** The keys it has been sent a start of and no end. */
   private readonly down = new Set<number>();
   /** Those whose end may never come (see MidiEffect.strand). */
@@ -292,6 +317,31 @@ export class HostedMidiEffect {
   /** Those to be let go, before what the next block brings: it ends what it plays of them, and goes on with the rest. */
   private readonly lost = new Set<number>();
   private ends: HostedEvents | null = null;
+  /** Starts that went past it untouched and haven't ended, by key, and all of them; the pedal and the wheel likewise. */
+  private readonly past = new Uint8Array(128);
+  private pasts = 0;
+  private pedal = false;
+  private bent = false;
+  /** The keys it has sounding itself. */
+  private readonly own = new Uint8Array(128);
+  /** Blocks in a row it hasn't answered, and how hard the keys struck in them were (0: none, or up again). */
+  private quiet = 0;
+  private readonly unheard = new Float32Array(128);
+  /** It has been asked since it was last away from here. */
+  private asked = false;
+  /** Where what it plays goes, noted on the way. */
+  private to: EventSink | null = null;
+  private readonly played: EventSink = {
+    push: (offset, kind, a, b) => {
+      if (kind === EV_ON) {
+        this.own[a & 127] = 1;
+        // (it has answered the keys struck before this block after all)
+        if (this.quiet) this.unheard.fill(0);
+      } else if (kind === EV_OFF) this.own[a & 127] = 0;
+      this.to?.push(offset, kind, a, b);
+    },
+  };
+
   strand(): void {
     for (const key of this.down) this.stray.add(key);
   }
@@ -299,16 +349,19 @@ export class HostedMidiEffect {
     for (const key of this.stray) this.lost.add(key);
     this.stray.clear();
   }
-  /** A block's notes, with the ends of the keys to be let go first (one whose end comes in the block has it already). */
-  private withEnds(input: HostedEvents): HostedEvents {
-    const { lost } = this;
-    for (let i = 0; i < input.count; i++) {
+  /**
+   * A block's notes, with the ends of the keys to be let go first (one whose end comes in the block has it
+   * already). `endsOnly`: of the block, only the ends of what it has.
+   */
+  private withEnds(input: HostedEvents, endsOnly: boolean): HostedEvents {
+    const { lost, down } = this;
+    for (let i = 0; i < input.count && !endsOnly; i++) {
       const key = input.a[i] as number;
       if (!lost.has(key)) continue;
       if (input.kind[i] === EV_OFF) lost.delete(key);
       else if (input.kind[i] === EV_ON) break;
     }
-    if (!lost.size) return input;
+    if (!lost.size && !endsOnly) return input;
     const room = input.offset.length + 128;
     this.ends ??= {
       count: 0,
@@ -326,60 +379,147 @@ export class HostedMidiEffect {
       list.a[n] = key;
       list.b[n++] = 0;
     }
-    for (let i = 0; i < input.count; i++, n++) {
+    for (let i = 0; i < input.count; i++) {
+      const kind = input.kind[i] as number;
+      const a = input.a[i] as number;
+      const b = input.b[i] as number;
+      if (endsOnly && !(kind === EV_OFF ? down.has(a) : kind === EV_CC && a === 64 && b < 64)) continue;
       list.offset[n] = input.offset[i] as number;
-      list.kind[n] = input.kind[i] as number;
-      list.a[n] = input.a[i] as number;
-      list.b[n] = input.b[i] as number;
+      list.kind[n] = kind;
+      list.a[n] = a;
+      list.b[n++] = b;
     }
     list.count = n;
     return list;
   }
 
-  process(
-    input: HostedEvents,
-    output: { push(offset: number, kind: number, a: number, b: number): void },
-    n: number,
-  ): void {
+  /** A block's notes past it, untouched: all of them, or only the ends of what went past it before. */
+  private goPast(input: HostedEvents, output: EventSink, all: boolean): void {
+    const { past } = this;
+    for (let i = 0; i < input.count; i++) {
+      const kind = input.kind[i] as number;
+      const a = input.a[i] as number;
+      const b = input.b[i] as number;
+      const key = a & 127;
+      let goes = all;
+      if (kind === EV_ON) {
+        if (all && (past[key] as number) < 255) {
+          past[key] = (past[key] as number) + 1;
+          this.pasts++;
+        }
+      } else if (kind === EV_OFF) {
+        if (past[key]) {
+          past[key] = (past[key] as number) - 1;
+          this.pasts--;
+          goes = true;
+        }
+      } else if (kind === EV_CC && a === 64) {
+        goes ||= this.pedal;
+        if (goes) this.pedal = b >= 64;
+      } else if (kind === EV_BEND) {
+        goes ||= this.bent;
+        if (goes) this.bent = a !== 0;
+      }
+      if (goes) output.push(input.offset[i] as number, kind, a, b);
+    }
+  }
+
+  /** What it has sounding ends: it won't end it itself. */
+  private endOwn(output: EventSink): void {
+    const { own } = this;
+    for (let key = 0; key < 128; key++) {
+      if (!own[key]) continue;
+      own[key] = 0;
+      output.push(0, EV_OFF, key, 0);
+    }
+  }
+
+  /** The keys struck while it said nothing, still down, are heard without it. */
+  private startUnheard(output: EventSink): void {
+    const { unheard, past } = this;
+    for (let key = 0; key < 128; key++) {
+      const velocity = unheard[key] as number;
+      if (!velocity) continue;
+      unheard[key] = 0;
+      past[key] = (past[key] as number) + 1;
+      this.pasts++;
+      output.push(0, EV_ON, key, velocity);
+    }
+  }
+
+  process(input: HostedEvents, output: EventSink, n: number): void {
     const b = this.host.hosted;
-    const copy = () => {
-      for (let i = 0; i < input.count; i++)
-        output.push(input.offset[i] as number, input.kind[i] as number, input.a[i] as number, input.b[i] as number);
-    };
-    // not playing here: its notes go on untouched
-    if (!b?.ready(this.key) || !b.events) {
-      copy();
+    // not playing here (nor on a networked host, which gives back sound alone): its notes go on untouched, and
+    // what it had when it last was here it has no more
+    if (!b?.ready(this.key) || !b.events || (b.ahead?.(this.key) ?? 0) > 0) {
+      if (this.asked) {
+        this.asked = false;
+        this.endOwn(output);
+        this.startUnheard(output);
+        this.down.clear();
+        this.stray.clear();
+        this.lost.clear();
+        this.quiet = 0;
+      }
+      this.goPast(input, output, true);
       return;
     }
-    const notes = this.lost.size ? this.withEnds(input) : input;
+    this.asked = true;
+    const { down, past } = this;
+    const away = this.quiet >= PATIENCE;
+    const notes = this.lost.size || away ? this.withEnds(input, away) : input;
     const started = b.start(this.key, n, notes, 0, null, null, this.fresh);
     // (not started, still at a block before: the bridge keeps its notes for the next, so it has been sent them)
-    for (const key of this.lost) this.down.delete(key);
+    for (const key of this.lost) down.delete(key);
     this.lost.clear();
     for (let i = 0; i < input.count; i++) {
       const key = input.a[i] as number;
-      if (input.kind[i] === EV_ON) this.down.add(key);
-      else if (input.kind[i] === EV_OFF) this.down.delete(key);
+      if (input.kind[i] === EV_ON) {
+        if (away) continue;
+        down.add(key);
+      } else if (input.kind[i] === EV_OFF) down.delete(key);
       else continue;
       this.stray.delete(key);
     }
-    if (!started) {
-      copy();
-      return;
+    if (away || this.pasts || this.pedal || this.bent) this.goPast(input, output, away);
+    // (nothing is down in it, and it can't be waited for)
+    if (away && !down.size) this.endOwn(output);
+    if (started) {
+      this.fresh = false;
+      const answered = b.finish(this.key, NO_SOUND, n, false);
+      if (answered && away)
+        // the keys it has that were heard without it are its own again
+        for (const key of down)
+          for (; past[key]; past[key] = (past[key] as number) - 1, this.pasts--) output.push(0, EV_OFF, key, 0);
+      this.to = output;
+      b.events(this.key, this.played);
+      this.to = null;
+      if (answered) {
+        if (this.quiet) this.unheard.fill(0);
+        this.quiet = 0;
+        return;
+      }
     }
-    this.fresh = false;
-    if (!b.finish(this.key, [], n, false)) {
-      copy();
-      return;
+    if (away) return;
+    for (let i = 0; i < input.count; i++) {
+      if (input.kind[i] === EV_ON) this.unheard[(input.a[i] as number) & 127] = input.b[i] as number;
+      else if (input.kind[i] === EV_OFF) this.unheard[(input.a[i] as number) & 127] = 0;
     }
-    b.events(this.key, output);
+    if (++this.quiet === PATIENCE) this.startUnheard(output);
   }
 
-  /** (Not every kind of plugin can be told to start afresh: the keys it has down are let go one by one as well.) */
+  /**
+   * (Not every kind of plugin can be told to start afresh: the keys it has down are let go one by one as well.)
+   * What comes after it has been silenced: nothing of it, or past it, sounds any more.
+   */
   reset(): void {
     for (const key of this.down) this.lost.add(key);
     this.down.clear();
     this.stray.clear();
+    this.past.fill(0);
+    this.pasts = 0;
+    this.own.fill(0);
+    this.unheard.fill(0);
     this.fresh = true;
   }
 }

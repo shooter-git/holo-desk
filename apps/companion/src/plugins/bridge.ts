@@ -10,6 +10,7 @@
  */
 import type { HostedBridge, HostedEvents, HostedParamChange, HostedTransport } from '@holo/engine';
 import { EV_BEND, EV_CC, EV_OFF, EV_ON, EV_PRESSURE, hostedEvent } from '@holo/engine';
+import { EventList } from '@holo/engine/midifx';
 import type { Native } from '../native.ts';
 import { HelperMemory, HP, helperBytes, LAYOUT, type TransportIn } from './layout.ts';
 
@@ -25,6 +26,10 @@ export interface HostedAttach {
   outs: number;
   latency: number;
   offline?: boolean;
+}
+
+interface EventSink {
+  push(offset: number, kind: number, a: number, b: number): void;
 }
 
 interface Helper {
@@ -52,6 +57,15 @@ interface Placed {
   /** Events and changes that couldn't go in yet (the helper was still busy): they go with the next block. */
   carry: { type: number; key: number; value: number; channel: number }[];
   carryParams: HostedParamChange[];
+  /**
+   * A MIDI effect's: it was late with a block, so what it says of it is still to come; it never ran one (its
+   * state was being set), whose events are still in its slot; it answered this one; and what it said of the
+   * blocks it was late with, not taken yet.
+   */
+  owes: boolean;
+  unrun: boolean;
+  answered: boolean;
+  said: EventList | null;
 }
 
 export type BridgeReport =
@@ -112,6 +126,10 @@ export class PluginBridge implements HostedBridge {
       offline: a.offline === true,
       carry: [],
       carryParams: [],
+      owes: false,
+      unrun: false,
+      answered: false,
+      said: null,
     });
   }
 
@@ -203,7 +221,21 @@ export class PluginBridge implements HostedBridge {
     const mem = h.mem;
     const slot = p.slot;
     const nIn = inputs ? Math.min(p.ins || inputs.length, inputs.length, HP.MAX_IN) : 0;
+    // what a MIDI effect said too late, before its slot is written again (told to start afresh, that's past)
+    if (p.owes) {
+      p.owes = false;
+      if (mem.status(slot) === HP.ST_SILENT) p.unrun = true;
+      else {
+        p.said ??= new EventList();
+        this.read(p, p.said, true);
+      }
+    }
+    if (reset) p.said?.clear();
+    p.answered = false;
+    const unrun = p.unrun ? mem.count(slot) : 0;
+    p.unrun = false;
     mem.begin(slot, n, (reset ? HP.RUN_RESET : 0) | (p.offline ? HP.RUN_OFFLINE : 0), nIn, p.outs);
+    if (unrun) mem.again(slot, unrun);
     mem.transport(slot, this.transportIn);
     for (const c of p.carry) mem.event(slot, 0, c.type, c.channel, c.key, c.value);
     p.carry.length = 0;
@@ -252,6 +284,7 @@ export class PluginBridge implements HostedBridge {
     const h = p.helper;
     if (!this.settle(h, p.offline ? 60e6 : this.budgetUs)) {
       if (++p.late === this.lateLimit) this.report({ type: 'hostedLate', key, blocks: p.late });
+      p.owes = outs.length === 0;
       return false;
     }
     p.late = 0;
@@ -260,7 +293,11 @@ export class PluginBridge implements HostedBridge {
     p.sleep = mem.sleep(slot);
     const latency = mem.latency(slot);
     if (latency !== p.latency) p.latency = latency;
-    if (mem.status(slot) === HP.ST_SILENT) return false;
+    if (mem.status(slot) === HP.ST_SILENT) {
+      p.unrun = outs.length === 0;
+      return false;
+    }
+    p.answered = true;
     const count = Math.min(outs.length, p.outs);
     for (let k = 0; k < count; k++) {
       const src = mem.output(slot, k);
@@ -273,16 +310,27 @@ export class PluginBridge implements HostedBridge {
     return true;
   }
 
-  /** What a plugin played this block (a MIDI effect's notes), as the engine's events. */
-  events(key: string, out: { push(offset: number, kind: number, a: number, b: number): void }): void {
+  /** What a plugin has played (a MIDI effect's notes), as the engine's events: of the blocks it was late with, then this one's. */
+  events(key: string, out: EventSink): void {
     const p = this.placed.get(key);
     if (!p) return;
+    const { said } = p;
+    if (said?.count) {
+      for (let i = 0; i < said.count; i++)
+        out.push(0, said.kind[i] as number, said.a[i] as number, said.b[i] as number);
+      said.clear();
+    }
+    if (p.answered) this.read(p, out, false);
+  }
+
+  /** What's in its slot of a block it has finished (`late`: heard from the start of one after it). */
+  private read(p: Placed, out: EventSink, late: boolean): void {
     const mem = p.helper.mem;
     const b = mem.base(p.slot);
     const n = Math.min(HP.MAX_OUT_EVENTS, mem.u32[(b + LAYOUT.out_n_events) / 4] as number);
     for (let i = 0; i < n; i++) {
       const e = b + LAYOUT.out_events + i * LAYOUT.event_size;
-      const offset = mem.u32[e / 4] as number;
+      const offset = late ? 0 : (mem.u32[e / 4] as number);
       const type = mem.u16[(e + 4) / 2] as number;
       const key = mem.u16[(e + 12) / 2] as number;
       const value = mem.f32[(e + 16) / 4] as number;

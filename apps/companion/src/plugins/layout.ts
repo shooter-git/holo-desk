@@ -146,6 +146,18 @@ export class HelperMemory {
     this.u32[b + LAYOUT.out_channels / 4] = outChannels;
   }
 
+  /** The events in the slot's list. */
+  count(slot: number): number {
+    return Math.min(HP.MAX_EVENTS, this.u32[(this.base(slot) + LAYOUT.n_events) / 4] as number);
+  }
+
+  /** The first events of its list as it was, for the block now begun, from its start. */
+  again(slot: number, count: number): void {
+    const b = this.base(slot);
+    for (let i = 0; i < count; i++) this.u32[(b + LAYOUT.events + i * LAYOUT.event_size) / 4] = 0;
+    this.u32[(b + LAYOUT.n_events) / 4] = count;
+  }
+
   /** An event in the slot's list (false when the list is full). */
   event(
     slot: number,

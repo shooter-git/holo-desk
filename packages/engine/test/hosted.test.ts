@@ -236,6 +236,118 @@ describe('an installed plugin in the engine', () => {
     expect(play()).toEqual({ events: [[0, EV_OFF, 76]], reset: false });
   });
 
+  describe('a MIDI effect that answers late', () => {
+    /**
+     * A MIDI effect that plays an octave up, whose answers can be late: the bridge gives a late one with the
+     * next. `state`: on time, late (started, no answer by the block's end) or gone (not playing here).
+     */
+    const octaves = () => {
+      const s = { state: 'here' as 'here' | 'late' | 'gone', lead: 0, given: [] as string[] };
+      const owed = new EventList();
+      const now = new EventList();
+      const word = (kind: number) => (kind === EV_ON ? 'on' : kind === EV_OFF ? 'off' : kind === EV_CC ? 'cc' : 'bend');
+      const bridge: HostedBridge = {
+        ready: () => s.state !== 'gone',
+        latency: () => 0,
+        ahead: () => s.lead,
+        sleeping: () => false,
+        setTransport: () => {},
+        start: (_key, _n, e) => {
+          for (let i = 0; i < (e?.count ?? 0); i++) {
+            const [kind, a, b] = [e?.kind[i], e?.a[i], e?.b[i]] as [number, number, number];
+            s.given.push(`${word(kind)} ${a}`);
+            if (s.state === 'late') owed.push(0, kind, kind === EV_CC ? a : a + 12, b);
+            else now.push(e?.offset[i] as number, kind, kind === EV_CC ? a : a + 12, b);
+          }
+          return true;
+        },
+        finish: () => s.state === 'here',
+        events: (_key, out) => {
+          if (s.state !== 'here') return;
+          for (const list of [owed, now]) {
+            for (let i = 0; i < list.count; i++)
+              out.push(list.offset[i] as number, list.kind[i] as number, list.a[i] as number, list.b[i] as number);
+            list.clear();
+          }
+        },
+      };
+      const fx = new HostedMidiEffect('fx_x', { hosted: bridge });
+      const block = (...events: [number, number, number?][]) => {
+        const list = new EventList();
+        for (const [kind, a, b] of events) list.push(9, kind, a, b ?? (kind === EV_ON ? 100 : 0));
+        const out = new EventList();
+        fx.process(list, out, BLOCK);
+        return Array.from({ length: out.count }, (_, i) =>
+          [`${word(out.kind[i] as number)} ${out.a[i]}`, ...(out.kind[i] === EV_CC ? [out.b[i]] : [])].join(' '),
+        );
+      };
+      return { s, fx, block };
+    };
+
+    it('has the note a moment later: its start never goes past it, to hang there', () => {
+      const { s, fx, block } = octaves();
+      s.state = 'late';
+      expect(block([EV_ON, 60])).toEqual([]);
+      expect(fx.busy()).toBe(true);
+      s.state = 'here';
+      expect(block()).toEqual(['on 72']);
+      expect(fx.busy()).toBe(false);
+      // and late with the end
+      s.state = 'late';
+      expect(block([EV_OFF, 60])).toEqual([]);
+      s.state = 'here';
+      expect(block()).toEqual(['off 72']);
+      expect(s.given).toEqual(['on 60', 'off 60']);
+    });
+
+    it('that’s gone with keys down: what it had sounding ends, and what went past it does by its own key', () => {
+      const { s, block } = octaves();
+      expect(block([EV_ON, 60])).toEqual(['on 72']);
+      s.state = 'gone';
+      expect(block([EV_ON, 64], [EV_CC, 64, 127])).toEqual(['off 72', 'on 64', 'cc 64 127']);
+      s.state = 'here';
+      // 64 was never the effect's: its end, and the pedal's, go where their starts went
+      expect(block([EV_ON, 67])).toEqual(['on 79']);
+      expect(block([EV_OFF, 64], [EV_CC, 64, 0])).toEqual(['off 64', 'cc 64 0', 'off 76', 'cc 64 0']);
+      expect(block([EV_OFF, 67])).toEqual(['off 79']);
+    });
+
+    it('that’s been silent long is played without, until it answers again', () => {
+      const { s, block } = octaves();
+      s.state = 'late';
+      expect(block([EV_ON, 60])).toEqual([]);
+      const heard: string[] = [];
+      for (let i = 0; i < 40; i++) heard.push(...block());
+      // (the key that waited is heard, once)
+      expect(heard).toEqual(['on 60']);
+      expect(block([EV_ON, 62], [EV_OFF, 60])).toEqual(['on 62', 'off 60']);
+      // the effect isn't told of 62, only of the end of what it has
+      expect(s.given).toEqual(['on 60', 'off 60']);
+      s.state = 'here';
+      expect(block()).toEqual(['on 72', 'off 72']);
+      expect(block([EV_OFF, 62])).toEqual(['off 62', 'off 74']);
+      expect(block([EV_ON, 65])).toEqual(['on 77']);
+    });
+
+    it('is passed by on a networked host, which gives back sound alone', () => {
+      const { s, block } = octaves();
+      s.lead = 2560;
+      expect(block([EV_ON, 60])).toEqual(['on 60']);
+      expect(block([EV_OFF, 60])).toEqual(['off 60']);
+      expect(s.given).toEqual([]);
+    });
+
+    it('has nothing left to end once it’s been silenced', () => {
+      const { s, fx, block } = octaves();
+      s.state = 'gone';
+      expect(block([EV_ON, 60])).toEqual(['on 60']);
+      fx.reset();
+      s.state = 'here';
+      expect(block([EV_ON, 60])).toEqual(['on 72']);
+      expect(block([EV_OFF, 60])).toEqual(['off 72']);
+    });
+  });
+
   it('is silent where there’s no bridge (a browser, a render on the host)', () => {
     const out = run(song(), null, 4);
     expect(Math.max(...out.map(Math.abs))).toBe(0);

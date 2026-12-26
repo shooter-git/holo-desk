@@ -936,11 +936,22 @@ export async function renderSession(given: Project, source: RenderSource, opts: 
 
 /**
  * A loop's notes as the loop plays them forever: a note still sounding at the end goes on into the
- * start, and stops there where it would have (its end comes around again).
+ * start, and stops there where it would have (its end comes around again; the loop is a whole number of
+ * frames, so by that place alone it could come just after the same key's next note, and end that one).
  */
 function wrapNotes(events: number[], start: number, stop: number): Float64Array {
   const turn = stop - start;
   const extra: number[] = [];
+  let moved = false;
+  /** The same key's note struck in the frame before one, or none (-1). */
+  const struck = (frame: number, pitch: number, art: number): number => {
+    for (let i = 0; i < events.length; i += EVENT_SIZE) {
+      const at = events[i] as number;
+      if (at > frame) break;
+      if (at > frame - 1 && events[i + 1] === EV_ON && events[i + 2] === pitch && events[i + 4] === art) return at;
+    }
+    return -1;
+  };
   for (let i = 0; i < events.length; i += EVENT_SIZE) {
     if ((events[i + 1] as number) !== EV_ON) continue;
     const pitch = events[i + 2] as number;
@@ -948,13 +959,17 @@ function wrapNotes(events: number[], start: number, stop: number): Float64Array 
     for (let j = i + EVENT_SIZE; j < events.length; j += EVENT_SIZE) {
       if ((events[j + 1] as number) !== EV_OFF || events[j + 2] !== pitch || events[j + 4] !== art) continue;
       const off = events[j] as number;
+      if (off < stop) break;
+      const next = struck(off - turn, pitch, art);
       // (one that ends with the loop, but for the rounding, ends before its start is struck again)
-      if (off >= stop && off < stop + 0.5) events[j] = stop - 0.001;
-      else if (off >= stop && off - turn >= start) extra.push(off - turn, EV_OFF, pitch, 0, art);
+      if (off < stop + 0.5 || (next >= 0 && next - 0.001 < start)) {
+        events[j] = stop - 0.001;
+        moved = true;
+      } else if (off - turn >= start) extra.push(next < 0 ? off - turn : next - 0.001, EV_OFF, pitch, 0, art);
       break;
     }
   }
-  if (!extra.length) return new Float64Array(events);
+  if (!extra.length && !moved) return new Float64Array(events);
   const rows: number[][] = [];
   for (const list of [events, extra])
     for (let i = 0; i < list.length; i += EVENT_SIZE) rows.push(list.slice(i, i + EVENT_SIZE));

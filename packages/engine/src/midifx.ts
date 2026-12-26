@@ -47,12 +47,23 @@ export class EventList {
   }
 }
 
+/**
+ * How far from a whole frame a step may be and still be on it, in frames (MidiHost's landed and turning):
+ * half of one, and a hair for what working in beats rounds off, as exact halves are common at 44.1 kHz.
+ */
+const NEAREST = 0.50001;
+
 export interface MidiHost {
   sr: number;
   beatSeconds(): number;
   /** The song's position in quarter notes at the block's start, and whether it is playing. */
   beatAt(): number;
   playing(): boolean;
+  /**
+   * The block begins where the song has just been put (Play, a locate, a cycle's start): a place in the
+   * music at the nearest whole frame, so the step on it may be a little before.
+   */
+  landed?(): boolean;
   /**
    * The block ends right where the song's cycle does, and goes around next: what falls there but for the
    * rounding to whole frames is past the cycle's end, not in this block.
@@ -325,7 +336,6 @@ class Arpeggiator implements MidiEffect {
     const beatsPerFrame = 1 / (beatSec * sr);
     const beat1 = beat0 + n * beatsPerFrame;
     if (!playing) this.freeBeat = beat1;
-    // (where the song was put is a beat to the nearest whole frame: the step on it may be a little before)
     let nearest = 0;
     // the song started, stopped or jumped (a locate, a cycle going around): the clock changed under
     // what's sounding (its end was due by the old one), so it ends here, and the steps start again
@@ -340,7 +350,7 @@ class Arpeggiator implements MidiEffect {
       this.sounding = [];
       this.offAt = -1;
       this.nextBeat = -1;
-      if (playing) nearest = beatsPerFrame / 2;
+      if (playing && this.host.landed?.()) nearest = beatsPerFrame * NEAREST;
       // (the song starting: the random mode makes the same choices from there each time, as notes made
       // from it offline do; around a cycle it goes on)
       if (playing && !this.wasPlaying) this.seed = ARP_SEED;
@@ -364,7 +374,7 @@ class Arpeggiator implements MidiEffect {
       return;
     }
     if (this.nextBeat < 0 || this.nextBeat < beat0 - rate) this.nextBeat = Math.ceil((beat0 - nearest) / rate) * rate;
-    const until = this.host.turning?.() ? beat1 - beatsPerFrame / 2 : beat1;
+    const until = this.host.turning?.() ? beat1 - beatsPerFrame * NEAREST : beat1;
     while (this.nextBeat < until) {
       const index = Math.round(this.nextBeat / rate);
       const swingShift = index % 2 === 1 ? swing * rate * 0.5 : 0;
@@ -528,8 +538,7 @@ class SessionDrummer implements MidiEffect {
     // the song jumped (a locate, a cycle going around): what's sounding ends, and it plays on from here
     if (Number.isNaN(this.done) || beat0 < this.done - 1e-6 || beat0 > this.done + n * bpf + 1e-6) {
       this.endAll(output, 0);
-      // (the beat it was put on, to the nearest whole frame: the step there may be a little before)
-      this.done = beat0 - bpf / 2;
+      this.done = host.landed?.() ? beat0 - bpf * NEAREST : beat0;
     }
     this.beat0 = beat0;
     this.bpf = bpf;
@@ -545,7 +554,7 @@ class SessionDrummer implements MidiEffect {
       } else k++;
     }
     const from = Math.max(0, this.done);
-    const until = host.turning?.() ? beat1 - bpf / 2 : beat1;
+    const until = host.turning?.() ? beat1 - bpf * NEAREST : beat1;
     this.done = until;
     if (beat1 <= 0) return;
     // the bars this block reaches into (a count-in plays nothing)

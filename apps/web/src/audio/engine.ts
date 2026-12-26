@@ -2494,7 +2494,11 @@ export class AudioEngine {
   private playedTick(): number {
     const frame = this.songFrame();
     if (frame < 0) return frame / (this.segments[0]?.framesPerTick ?? 25);
-    return frameToTick(this.segments, frame);
+    // (a tick's place is the nearest whole frame: there, it's that tick, not one a little off it. Taken
+    // for that at a new tempo, or another sample rate, the playhead would leave the beat it stands on)
+    const tick = frameToTick(this.segments, frame);
+    const whole = Math.round(tick);
+    return Math.round(tickToFrame(this.segments, whole)) === frame ? whole : tick;
   }
 
   /** Where a tick of the song as played is in the song as written, and which time through. */

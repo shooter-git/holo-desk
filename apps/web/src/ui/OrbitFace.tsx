@@ -116,9 +116,8 @@ function OrbitDisplay({ plugin, width }: { plugin: Plugin; width: number }) {
     const env = scope ? (scope[2] as number) : 0;
     const was = last.current;
     const moved = Math.abs(Math.log2(f1 / (was.f1 || 1))) > 0.002 || Math.abs(Math.log2(f2 / (was.f2 || 1))) > 0.002;
-    // (nothing new: no drawing, but the screen's pace kept while it plays and can move)
-    const live = scope !== null && (motion > 0 || envAmount !== 0);
-    if (!moved && was.key === key && Math.abs(env - was.env) < 0.004) return live;
+    // (nothing new: no drawing, and the screen's pace isn't asked for)
+    if (!moved && was.key === key && Math.abs(env - was.env) < 0.004) return false;
     // the wake: the cutoff's last few places, oldest first
     const w = wake.current;
     // (stopped: no wake of where it was)
@@ -131,7 +130,7 @@ function OrbitDisplay({ plugin, width }: { plugin: Plugin; width: number }) {
     const ctx = prepare(ref.current, width, DISPLAY_H, true);
     if (!ctx) return false;
     draw(ctx, f1, f2, env);
-    return live;
+    return true;
   });
 
   function draw(ctx: CanvasRenderingContext2D, f1: number, f2: number, env: number) {
@@ -320,8 +319,7 @@ function MotionLane({ target, plugin, width }: { target: string; plugin: Plugin;
     const was = last.current;
     const lit = Math.floor(step);
     const moving = motion !== 2 && scope !== null && Math.abs(value - was.mod) > 1e-4;
-    const live = scope !== null;
-    if (was.key === key && lit === Math.floor(was.step) && !moving) return live;
+    if (was.key === key && lit === Math.floor(was.step) && !moving) return false;
     if (motion !== 2) {
       trail.current[head.current] = value;
       head.current = (head.current + 1) % trail.current.length;
@@ -390,7 +388,7 @@ function MotionLane({ target, plugin, width }: { target: string; plugin: Plugin;
       ctx.fillStyle = g.label;
       ctx.fillText(motion === 1 ? (ORBIT_SHAPES[shape] ?? '') : 'Envelope', 8, 13);
     }
-    return live;
+    return true;
   });
 
   // a drag across the steps sets each one it passes to where the pointer is

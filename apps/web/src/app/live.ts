@@ -21,6 +21,7 @@ import { engine } from '../audio/engine.ts';
 import { hosted } from '../audio/hosted.ts';
 import { midi } from '../audio/midi.ts';
 import { library, type PackSummary } from '../audio/samples.ts';
+import { wake } from '../ui/frame.ts';
 import { inputLabel, instrumentLabel } from '../ui/Tracks.tsx';
 import {
   apply,
@@ -484,8 +485,11 @@ async function onMessage(msg: Record<string, unknown>): Promise<void> {
       const start = performance.now();
       for (const [delay = 0, status = 0x90, d1 = 60, d2 = 0] of events) {
         window.setTimeout(() => {
-          if (target) engine.live(status, d1, d2, target);
-          else midi.receive(port, [status, d1, d2], start + delay);
+          if (target) {
+            engine.live(status, d1, d2, target);
+            // (as a note from a keyboard does: its meters move with it)
+            wake();
+          } else midi.receive(port, [status, d1, d2], start + delay);
         }, delay);
       }
       return;

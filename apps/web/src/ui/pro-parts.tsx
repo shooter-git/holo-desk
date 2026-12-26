@@ -145,14 +145,15 @@ export function GrLeds({ target, label = 'Gain reduction' }: { target: string; l
     const h = held.current;
     h.gr = gr > h.gr ? gr : h.gr + (gr - h.gr) * 0.18;
     const lit = GR_STEPS.filter((s) => h.gr >= s * 0.92).length;
+    const moving = lit !== h.drawn || h.gr - gr > 0.01;
     if (lit !== h.drawn) {
       h.drawn = lit;
       el.querySelectorAll('i').forEach((led, i) => {
         led.className = GR_STEPS.length - i <= lit ? 'on' : '';
       });
     }
-    // (a trace of reduction lights nothing: it doesn't keep the studio drawing)
-    return gr > 0.01 || lit > 0;
+    // (lights that stay as they are, on or off, don't keep the studio drawing)
+    return moving;
   });
   return (
     <div className="gr-leds" role="img" aria-label={label}>

@@ -378,6 +378,10 @@ export class AudioEngine {
   /** Convolution Reverb responses the audio thread has (or is being given), by key. */
   private impulsesSent = new Set<string>();
   private sentInputs = '';
+  /** Whether an audio track listens to an input (armed, or monitoring it). */
+  get listens(): boolean {
+    return this.sentInputs !== '';
+  }
   /** The track list the inputs were last worked out from. */
   private inputTracks: Project['tracks'] | null = null;
   /** Automatic monitoring (on this device): an armed track's monitored input isn't heard while the song plays back. */

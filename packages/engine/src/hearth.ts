@@ -195,7 +195,7 @@ export class Hearth implements Effect {
    * Readings for its window: Heat (dB at a VU's pace; 0 is a tone whose peaks reach the first valve's
    * knee), how far the valves hold the level down (dB ≤ 0), and Heat's peak (dB).
    */
-  scope = new Float32Array(3);
+  scope = Float32Array.of(-120, 0, -120);
   private readonly host: Host;
   private readonly sides = [new Side(), new Side()] as const;
   // ---- settings ----

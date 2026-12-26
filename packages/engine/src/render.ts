@@ -822,7 +822,8 @@ export async function renderSession(given: Project, source: RenderSource, opts: 
     for (let i = 0; i < all.length; i += EVENT_SIZE) {
       const kind = all[i + 1] as number;
       if (notesPlanned && (kind === EV_ON || kind === EV_OFF)) continue;
-      if (kind === EV_ON && (all[i] as number) >= stop) continue;
+      // (the end is on a whole frame, a note there on it but for the rounding)
+      if (kind === EV_ON && Math.round(all[i] as number) >= stop) continue;
       for (let j = 0; j < EVENT_SIZE; j++) kept.push(all[i + j] as number);
     }
     if (split && !notesPlanned) {
@@ -947,7 +948,9 @@ function wrapNotes(events: number[], start: number, stop: number): Float64Array 
     for (let j = i + EVENT_SIZE; j < events.length; j += EVENT_SIZE) {
       if ((events[j + 1] as number) !== EV_OFF || events[j + 2] !== pitch || events[j + 4] !== art) continue;
       const off = events[j] as number;
-      if (off >= stop && off - turn >= start) extra.push(off - turn, EV_OFF, pitch, 0, art);
+      // (one that ends with the loop, but for the rounding, ends before its start is struck again)
+      if (off >= stop && off < stop + 0.5) events[j] = stop - 0.001;
+      else if (off >= stop && off - turn >= start) extra.push(off - turn, EV_OFF, pitch, 0, art);
       break;
     }
   }

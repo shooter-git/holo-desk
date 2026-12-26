@@ -103,6 +103,8 @@ function meanDynamic(c: PerfCurve, from: number, m: number, offset: number, sr: 
 /** A note as the part plays it: start and length in seconds, pitch (≤ 0 unpitched), velocity 0–1, extras. */
 export interface PerfNote {
   t: number;
+  /** Where it's written (seconds), when it's played a little off it (at t). */
+  on?: number;
   d: number;
   p: number;
   v: number;
@@ -158,6 +160,11 @@ export interface GlideSpec {
 export interface NotePlan {
   /** Output frame its first sample lands on. */
   at: number;
+  /**
+   * The frame its note is written on: its attack begins before it. Around a cycle, a note on the
+   * cycle's start is in it, however early its first sample.
+   */
+  on: number;
   /**
    * The instrument whose sample it plays ("pack/name"), where that isn't the part's own: a note on
    * one of the track's articulations.
@@ -288,6 +295,7 @@ function rebow(notes: PerfNote[], limit: number): PerfNote[] {
       }
       out.push({
         t: n.t + i * seg,
+        ...(i === 0 && n.on !== undefined ? { on: n.on } : {}),
         d: seg + (i < k - 1 ? REBOW_OVERLAP : 0),
         p: n.p,
         v: Math.min(1, Math.max(0.02, n.v * (i ? 0.94 : 1))),
@@ -427,6 +435,7 @@ export function planPart(
       plan.stemGain = g0 * ((x.gain as number | undefined) ?? 1);
       const startS = nt.t + dt - (leg !== null ? 0 : ((x.xf_pre as number | undefined) ?? 0)) - plan.at / sr;
       plan.at = roundHalfEven(startS * sr);
+      plan.on = Math.round((nt.on ?? nt.t) * sr);
       if (firstCuts && !plan.copy) plan.cut = firstCuts[cutKey(plan.cut)] ?? plan.cut;
       plans.push(plan);
       prev = nt;
@@ -475,6 +484,7 @@ function planNote(inst: PerfInstrument, picker: Picker, sr: number, a: NoteArgs)
   const L = n + ns(tail, sr);
   const base: Omit<NotePlan, 'row' | 'semis' | 'start' | 'length' | 'ratio' | 'cut' | 'copy' | 'gain'> = {
     at: 0,
+    on: 0,
     extend: null,
     glide: null,
     fadeIn: 0,

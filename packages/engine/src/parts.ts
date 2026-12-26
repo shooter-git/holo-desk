@@ -67,7 +67,7 @@ function partItems(track: PartOf, segments: readonly TempoSegment[], sr: number)
       const perf = performed(n, tick);
       const { perf: _, ...extras } = n.x ?? {};
       const note: PerfNote = perf
-        ? { t: perf.t, d: perf.d, p: perf.p ?? n.p, v: perf.v, x: extras }
+        ? { t: perf.t, on: sec(tick), d: perf.d, p: perf.p ?? n.p, v: perf.v, x: extras }
         : {
             t: sec(tick),
             d: sec(Math.min(end, tick + n.d)) - sec(tick),

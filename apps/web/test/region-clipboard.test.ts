@@ -389,14 +389,14 @@ describe('Ctrl C, X and V on the timeline', () => {
 
   it('still means the region after a control on its own track’s strip, and after a finger scrolled by', () => {
     S.store.set({ selectedRegions: ['riff'] });
-    expect([R.choosesTrack('piano'), R.choosesTrack('strings')]).toEqual([false, true]);
+    expect([R.choosesTrack('piano', false), R.choosesTrack('strings', true)]).toEqual([false, true]);
     A.selectTrack('piano', false);
     A.selectTrack('vocal', false);
     press('c');
     expect(said()).toBe('Copied one region of Piano');
-    // (moved to another track since, it's no longer the strip's own: the strip chooses its track)
+    // (moved to another track since: the strip chooses its track, and its volume still doesn't)
     S.store.set({ selectedTrack: 'piano', selectedRegions: ['take'] });
-    expect(R.choosesTrack('piano')).toBe(true);
+    expect([R.choosesTrack('piano', false), R.choosesTrack('piano', true)]).toEqual([true, false]);
   });
 
   it('offers the track’s regions once what was pasted is undone', () => {

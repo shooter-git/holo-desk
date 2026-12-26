@@ -1263,9 +1263,9 @@ export const Strip = memo(function Strip({
       const picking = movable && store.get().picking;
       const adding = picking || (movable && (MAC ? e.metaKey : e.ctrlKey));
       const run = movable && e.shiftKey && !picking;
-      // (a control on the selected track's own strip: the regions selected on it are still the ones meant)
-      if (!adding && !run) selectTrack(id, choosesTrack(id));
-      else if (e.target instanceof Element && e.target.closest(STRIP_CONTROLS)) return;
+      const control = e.target instanceof Element && !!e.target.closest(STRIP_CONTROLS);
+      if (!adding && !run) selectTrack(id, choosesTrack(id, control));
+      else if (control) return;
       else if (run) selectTrackRange(id);
       else toggleTrack(id);
     },

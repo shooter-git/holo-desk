@@ -13,11 +13,15 @@ export function trackChosen(): void {
   passed = store.get().selectedRegions;
 }
 
-/** Whether a press on a track's strip chooses the track: not on the selected one's, with regions of its own selected. */
-export function choosesTrack(id: string): boolean {
+/**
+ * Whether a press on a track's strip chooses the track. On the selected one's, a control (its volume, its mute)
+ * never does, nor a press beside them while regions of its own are selected.
+ */
+export function choosesTrack(id: string, control: boolean): boolean {
   const { project, selectedTrack, selectedRegions } = store.get();
+  if (id !== selectedTrack) return true;
   const own = project?.tracks.find((t) => t.id === id)?.regions;
-  return id !== selectedTrack || !own?.some((r) => selectedRegions.includes(r.id));
+  return !control && !own?.some((r) => selectedRegions.includes(r.id));
 }
 
 export const regionsMeant = (s: Pick<AppState, 'selectedRegions'> = store.get()): readonly string[] =>

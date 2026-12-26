@@ -25,6 +25,7 @@ import { createHash } from 'node:crypto';
 import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, delimiter, dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { download } from './src/download.ts';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const nativeDir = join(here, 'native');
@@ -45,7 +46,7 @@ async function miniaudio() {
   if (existsSync(file) && check(readFileSync(file))) return file;
   const url = `https://raw.githubusercontent.com/mackron/miniaudio/${MINIAUDIO.version}/miniaudio.h`;
   console.log(`miniaudio ${MINIAUDIO.version}: ${url}`);
-  const bytes = Buffer.from(await (await fetch(url)).arrayBuffer());
+  const bytes = await download(url);
   if (!check(bytes)) throw new Error(`miniaudio.h from ${url} isn’t the release this build expects`);
   mkdirSync(cache, { recursive: true });
   writeFileSync(file, bytes);
@@ -83,7 +84,7 @@ async function fetchChecked(name) {
   const mark = join(cache, `${dep.into.split('/')[0]}.ok`);
   if (existsSync(mark) && readFileSync(mark, 'utf8').trim() === dep.sha256) return dest;
   console.log(`${name}: ${dep.url}`);
-  const bytes = Buffer.from(await (await fetch(dep.url)).arrayBuffer());
+  const bytes = await download(dep.url);
   const got = createHash('sha256').update(bytes).digest('hex');
   if (got !== dep.sha256) throw new Error(`${name} from ${dep.url} isn’t the release this build expects (${got})`);
   mkdirSync(dirname(dest), { recursive: true });
@@ -494,7 +495,7 @@ async function nodeBinary(target) {
   if (existsSync(bin)) return bin;
   mkdirSync(dir, { recursive: true });
   const base = `https://nodejs.org/dist/${v}`;
-  const sums = await (await fetch(`${base}/SHASUMS256.txt`)).text();
+  const sums = (await download(`${base}/SHASUMS256.txt`)).toString('utf8');
   const name = os === 'win32' ? `win-${arch}/node.exe` : `node-${v}-${os}-${arch}.tar.gz`;
   const want = sums
     .split('\n')
@@ -502,7 +503,7 @@ async function nodeBinary(target) {
     ?.split(' ')[0];
   if (!want) throw new Error(`nodejs.org has no ${name} for ${v}`);
   console.log(`node ${target}: ${base}/${name}`);
-  const bytes = Buffer.from(await (await fetch(`${base}/${name}`)).arrayBuffer());
+  const bytes = await download(`${base}/${name}`);
   const got = createHash('sha256').update(bytes).digest('hex');
   if (got !== want) throw new Error(`${name}: checksum ${got} isn’t nodejs.org’s ${want}`);
   if (os === 'win32') writeFileSync(bin, bytes);

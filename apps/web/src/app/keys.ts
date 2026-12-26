@@ -31,6 +31,7 @@ import {
 } from './actions.ts';
 import { duplicateSelected } from './duplicate.ts';
 import { spaceIsTransport } from './fields.ts';
+import { pressedIn, worksInEditor } from './last-copied.ts';
 import { isPhone, layoutNow } from './layout.ts';
 import { nudgeSelection, offersFor, setArticulation } from './note-shaping.ts';
 import { shownNoteView } from './note-view.ts';
@@ -326,10 +327,15 @@ function onKeyDown(e: KeyboardEvent): void {
   // the Piano Roll's notes: copied or cut, and pasted at the playhead on the selected track
   else if (ctrl && !e.altKey && key === 'v') handled = rollShown(s) && pasteRollNotes();
   else if (ctrl && !e.altKey && (key === 'c' || key === 'x'))
-    // no notes selected there: the regions (words selected on the page are the browser's to copy)
+    // no notes selected there: the regions (words selected on the page are the browser's to copy; and
+    // Ctrl X in an editor is never for the region it's in)
     handled =
       (rollShown(s) && copyRollNotes(key === 'x')) ||
-      (!e.shiftKey && !e.repeat && !wordsSelected() && copySelectedRegions(key === 'x'));
+      (!e.shiftKey &&
+        !e.repeat &&
+        !wordsSelected() &&
+        !(key === 'x' && worksInEditor()) &&
+        copySelectedRegions(key === 'x'));
   else if (ctrl && key === 'a') selectAll();
   else if (ctrl && key === 't') splitAtPlayhead();
   else if (ctrl && key === 'r') repeatRegions();
@@ -430,11 +436,25 @@ function onBlur(): void {
   held.clear();
 }
 
+/**
+ * Where the studio is pressed: in an editor or not (what Ctrl X takes). Its tracks have no words to select,
+ * so words selected in a reply would stay so, and be what Ctrl C copies: a press there lets go of them.
+ */
+function onPress(e: PointerEvent): void {
+  const at = e.target as Element | null;
+  if (!at?.closest) return;
+  const tracks = at.closest('.tracks');
+  if (tracks || at.closest('.editor-pane')) pressedIn(!tracks);
+  if (tracks && !editing(at) && wordsSelected()) window.getSelection()?.removeAllRanges();
+}
+
 export function installKeys(): () => void {
+  window.addEventListener('pointerdown', onPress, true);
   window.addEventListener('keydown', onKeyDown);
   window.addEventListener('keyup', onKeyUp);
   window.addEventListener('blur', onBlur);
   return () => {
+    window.removeEventListener('pointerdown', onPress, true);
     window.removeEventListener('keydown', onKeyDown);
     window.removeEventListener('keyup', onKeyUp);
     window.removeEventListener('blur', onBlur);

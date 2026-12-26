@@ -7,7 +7,7 @@
  * instrument, effects, level, automation) isn't copied.
  *
  * A note's articulation is an id in its own track's list, so on another track it's looked up again:
- * the same way of playing where that track is offered it, the instrument itself where it isn't.
+ * the same way of playing where that track has it or is offered it, the instrument itself where it isn't.
  */
 import {
   type Articulation,
@@ -38,8 +38,9 @@ export interface CopiedLane {
 }
 
 export interface CopiedRegions {
-  /** The song they came from. */
+  /** The song they came from, and its tempo. */
   song: string;
+  tempo: Project['tempo'];
   /** All of each track's regions, copied as such: on another track they go to the same places. */
   whole: boolean;
   /** Where the earliest starts, in ticks. */
@@ -77,6 +78,7 @@ export function copyRegions(project: Project, ids: Iterable<string>, whole = fal
   const files = new Set(all.map((r) => r.audio?.file));
   return {
     song: project.id,
+    tempo: project.tempo,
     whole,
     start: Math.min(...all.map((r) => r.start)),
     lanes,
@@ -114,7 +116,8 @@ export function pasteTargets(shown: readonly Track[], c: CopiedRegions, onto: st
   return targets;
 }
 
-const sameSound = (a: Instrument, b: Instrument) => a === b || JSON.stringify(a) === JSON.stringify(b);
+const same = (a: unknown, b: unknown) => a === b || JSON.stringify(a) === JSON.stringify(b);
+const sameSound = (a: Instrument, b: Instrument) => same(a, b);
 
 /** What a track's notes were played by: its instrument, and the articulations they name. */
 interface Player {
@@ -133,8 +136,12 @@ class OnTracks {
     this.offers = offers;
   }
 
-  /** A region's notes as `track` plays them: the same array when none of them change. */
-  notes(from: Player, track: Track, notes: Note[]): Note[] {
+  /**
+   * A region's notes as `track` plays them: the same array when none of them change. `moved`: these are the
+   * notes themselves, not a copy of them, so one the track has no such way of playing for keeps what it says
+   * (it plays on the track's own sound all the same), and has it again on a track that does.
+   */
+  notes(from: Player, track: Track, notes: Note[], moved = false): Note[] {
     if (!notes.some((n) => n.art)) return notes;
     const ids = new Map<string, string | undefined>();
     let changed = false;
@@ -143,31 +150,43 @@ class OnTracks {
       if (!ids.has(n.art)) ids.set(n.art, this.idOn(from, track, n.art));
       const id = ids.get(n.art);
       if (id === n.art) return n;
-      changed = true;
       const { art, ...rest } = n;
-      if (id) return { ...rest, art: id };
       const was = from.articulations.find((a) => a.id === art);
-      if (was) {
+      if (was && !id) {
         const p = this.plain.get(track.id) ?? { track, notes: 0, kinds: new Set<string>() };
         p.notes++;
         p.kinds.add(was.name.toLowerCase());
         this.plain.set(track.id, p);
       }
-      return rest;
+      if (!id && moved && (!was || !this.listOf(track).some((a) => a.id === art))) return n;
+      changed = true;
+      // (in its own place among the note's fields, so it reads as the same note)
+      return id ? { ...n, art: id } : rest;
     });
     return changed ? out : notes;
+  }
+
+  private listOf(track: Track): readonly Articulation[] {
+    return this.lists.get(track.id)?.list ?? track.articulations;
   }
 
   /** An articulation's id on another track, put in its list if it isn't yet: none when it isn't offered it. */
   private idOn(from: Player, track: Track, art: string): string | undefined {
     const was = from.articulations.find((a) => a.id === art);
     if (!was) return undefined;
-    const list = this.lists.get(track.id)?.list ?? track.articulations;
+    const list = this.listOf(track);
     // the very same sound is there already (its own track, or one with the same instrument)
-    const same = list.find((a) => a.id === art && sameSound(a.instrument, was.instrument));
-    const has = same ?? list.find((a) => sameSound(a.instrument, was.instrument));
-    if (has) return has.id;
-    const kind = noteArticulation({ articulations: [was] }, art);
+    const has = (a: Articulation) => sameSound(a.instrument, was.instrument);
+    const there = list.find((a) => a.id === art && has(a)) ?? list.find(has);
+    if (there) return there.id;
+    // the track's own of the same kind (a pack's are known by their kind; any other by its id, or its name)
+    const kindOf = (a: Articulation) => noteArticulation({ articulations: [a] }, a.id);
+    const kind = kindOf(was);
+    const like = list.filter((a) => kindOf(a).kind === kind.kind);
+    const own =
+      like.find((a) => a.id === art) ??
+      like.find((a) => kind.suffix || a.name.trim().toLowerCase() === was.name.trim().toLowerCase());
+    if (own) return own.id;
     const offer = kind.suffix ? this.offers(track).find((o) => o.kind === kind.kind) : undefined;
     if (offer) {
       const got = articulationId(list, offer);
@@ -214,42 +233,85 @@ function lengthOf(project: Project, start: number, length: number, seconds: numb
   return Math.max(1, Math.round(secondsToTick(project.tempo, from + seconds) - start));
 }
 
-/** What a region plays, for telling whether it's there already. */
-const content = (r: Region) => JSON.stringify([r.start, r.length, r.muted, r.notes, r.cc, r.marks ?? [], r.audio]);
+/** What a region plays, for telling whether it's there already (whatever order a note's fields came in). */
+const content = (r: Region) =>
+  JSON.stringify([r.start, r.length, r.muted, r.notes, r.cc, r.marks ?? [], r.audio], (_, v) =>
+    v && typeof v === 'object' && !Array.isArray(v)
+      ? Object.fromEntries(Object.entries(v).sort(([a], [b]) => (a < b ? -1 : 1)))
+      : v,
+  );
+
+/** A recording's region is the rest of the one before it, cut in two: it starts where that ends, and goes on from there. */
+function goesOn(before: Region, seconds: number, r: Region): boolean {
+  const [a, b] = [before.audio, r.audio];
+  if (!a || !b || a.file !== b.file || a.stretch !== b.stretch) return false;
+  return (
+    Math.abs(before.start + before.length - r.start) <= 1 &&
+    Math.abs(a.offset + seconds / (a.stretch || 1) - b.offset) < 0.002
+  );
+}
+
+/**
+ * How a note was played, where a creation kept it (`x.perf`), is in seconds of the song it's from: at another
+ * tempo the note is played from the score.
+ */
+function unplayed(notes: Note[]): Note[] {
+  if (!notes.some((n) => n.x?.perf)) return notes;
+  return notes.map((n) => {
+    if (!n.x?.perf) return n;
+    const { x, ...rest } = n;
+    const { perf: _, ...others } = x;
+    return Object.keys(others).length ? { ...n, x: others } : rest;
+  });
+}
 
 /**
  * The copied regions pasted, each lane onto its track (`targets`, one to a lane): the earliest at
  * `at`, or all at the places they were copied from (null). One that's there already, the same in
- * every way, isn't put on top of itself, where its notes would sound twice. Throws a sentence when
- * they can't be pasted.
+ * every way, isn't put on top of itself, where its notes would sound twice (`doubled`: on its own track
+ * it may be, asked for as such). Throws a sentence when they can't be pasted.
  */
 export function pasteRegions(
   project: Project,
   c: CopiedRegions,
-  to: { targets: readonly string[]; at: number | null; offers: OffersOf },
+  to: { targets: readonly string[]; at: number | null; offers: OffersOf; doubled?: boolean },
 ): { ops: Op[]; made: string[]; notes: string[] } {
   const on = new OnTracks(to.offers);
   const by = to.at === null ? 0 : Math.max(0, Math.round(to.at)) - c.start;
   const ops: Op[] = [];
   const made: string[] = [];
   let there = 0;
+  const elsewhere = c.song !== project.id && !same(c.tempo, project.tempo);
   c.lanes.forEach((lane, i) => {
     const track = project.tracks.find((t) => t.id === to.targets[i]);
     if (!track) throw new Error('Select the track to paste on');
     const wrong = wrongKind(lane, track);
     if (wrong) throw new Error(wrong);
-    for (const { region, seconds } of lane.regions) {
-      const start = region.start + by;
-      const length = region.audio ? lengthOf(project, start, region.length, seconds) : region.length;
+    // where each goes: a recording cut in pieces that play straight on does so at any tempo
+    const places = new Map<Region, { start: number; length: number }>();
+    for (const { region, seconds } of [...lane.regions].sort((a, b) => a.region.start - b.region.start)) {
+      const before =
+        region.audio && lane.regions.find((r) => places.has(r.region) && goesOn(r.region, r.seconds, region));
+      const was = before && places.get(before.region);
+      const moved = before && was ? was.start + was.length - (before.region.start + before.region.length + by) : 0;
+      const start = region.start + by + moved;
+      places.set(region, {
+        start,
+        length: region.audio ? lengthOf(project, start, region.length, seconds) : region.length,
+      });
+    }
+    for (const { region } of lane.regions) {
+      const { start, length } = places.get(region) as { start: number; length: number };
       const id = newId('rgn');
       const copy: Region = structuredClone({
         ...region,
         id,
         start,
         length,
-        notes: on.notes(lane, track, region.notes),
+        notes: on.notes(lane, track, elsewhere ? unplayed(region.notes) : region.notes),
       });
-      if (track.regions.some((r) => r.start === start && r.length === length && content(r) === content(copy))) {
+      const own = to.doubled && c.song === project.id && track.id === lane.track;
+      if (!own && track.regions.some((r) => r.start === start && r.length === length && content(r) === content(copy))) {
         there++;
         continue;
       }
@@ -287,7 +349,7 @@ export function moveRegions(
     const to = project.tracks.find((t) => t.id === m.to);
     const region = from?.regions.find((r) => r.id === m.region);
     if (!from || !to || !region) continue;
-    const notes = from === to ? region.notes : on.notes(from, to, region.notes);
+    const notes = from === to ? region.notes : on.notes(from, to, region.notes, !copy);
     if (copy) {
       const id = newId('rgn');
       made.push(id);

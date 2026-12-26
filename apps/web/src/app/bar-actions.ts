@@ -38,10 +38,11 @@ import { type Actions, type BarState, type Command, commandTable } from './comma
 import { duplicate } from './duplicate.ts';
 import { freezeTracks, unfreezeTracks } from './freeze-actions.ts';
 import { toggleTyping } from './keys.ts';
-import { lastCopied, pasteLast } from './last-copied.ts';
+import { copyScoreNotes, lastCopied, pasteLast } from './last-copied.ts';
 import { isPhone, layoutNow } from './layout.ts';
 import { openMatch, selectedRecording } from './match-recording.ts';
 import { isKitNow, shownNoteView } from './note-view.ts';
+import { regionsMeant } from './region-choice.ts';
 import { copySelectedRegions, heldRegions, pasteHeldRegions } from './region-clipboard.ts';
 import { copyRollNotes } from './roll-clipboard.ts';
 import { leaveStacks, stackSelected } from './stack-actions.ts';
@@ -72,8 +73,8 @@ export const ACTIONS: Actions = {
   quantizeSelection,
   splitAtPlayhead,
   repeatRegions,
-  copy: () => void (copyRollNotes() || copySelectedRegions()),
-  cut: () => void (copyRollNotes(true) || copySelectedRegions(true)),
+  copy: () => void (copyScoreNotes(false) || copyRollNotes() || copySelectedRegions()),
+  cut: () => void (copyScoreNotes(true) || copyRollNotes(true) || copySelectedRegions(true)),
   paste: () => void pasteLast(),
   pasteSame: () => void pasteHeldRegions({ at: 'same' }),
   transposeSelection,
@@ -112,6 +113,7 @@ export function barStateOf(s: AppState, playhead: number, phone: boolean): BarSt
     phone,
     copied: lastCopied(),
     regionsHeld: !!heldRegions(),
+    regionsMeant: regionsMeant(s),
   };
 }
 

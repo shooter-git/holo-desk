@@ -6,7 +6,22 @@ let last: { what: 'notes' | 'regions'; paste: () => boolean } | null = null;
 
 export function copied(what: 'notes' | 'regions', paste: () => boolean): void {
   last = { what, paste };
+  if (what === 'notes') inEditor = true;
 }
+
+/** The studio was last worked in on a note editor (or the Mixer): Ctrl X there never takes a region off its track. */
+let inEditor = false;
+export const pressedIn = (editor: boolean): void => {
+  inEditor = editor;
+};
+export const worksInEditor = (): boolean => inEditor;
+
+/** The open Score's own Copy and Cut, whose notes its Ctrl V pastes (null: it isn't open). */
+let score: ((cut: boolean) => boolean) | null = null;
+export const setScoreCopy = (fn: typeof score): void => {
+  score = fn;
+};
+export const copyScoreNotes = (cut: boolean): boolean => score?.(cut) ?? false;
 
 export const lastCopied = (): 'notes' | 'regions' | null => last?.what ?? null;
 

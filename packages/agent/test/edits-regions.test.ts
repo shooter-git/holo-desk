@@ -159,6 +159,67 @@ describe('regions copied from one track and pasted on another', () => {
     expect(r.notes).toEqual([]);
   });
 
+  it('finds the track’s own of the same kind, with no packs here, and one the table doesn’t know by its name', () => {
+    const p = song();
+    const own = (id: string, name: string, of: string): Articulation => ({ id, name, instrument: strings(of) });
+    trackOf(p, 'violins').articulations = [art('violins', 'pizz'), own('harm', 'Harmonics', 'violins_harmonics')];
+    trackOf(p, 'violins').regions[0]?.notes.splice(1, 1, { t: PPQ, d: PPQ, p: 69, v: 80, art: 'harm' });
+    for (const [pizz, harm] of [
+      ['pizz', 'harm'],
+      ['art_a', 'art_b'],
+    ] as const) {
+      trackOf(p, 'cellos').articulations = [
+        own(pizz, 'Plucked', 'cellos_pizz'),
+        own(harm, 'Harmonics', 'cellos_harmonics'),
+      ];
+      const none = { targets: ['cellos'], at: null, offers: () => [] };
+      const pasted = pasteRegions(p, all(p, 'violins'), none);
+      const moved = moveRegions(p, [{ from: 'violins', to: 'cellos', region: 'theme', start: 0 }], () => []);
+      for (const r of [pasted, moved]) {
+        const got = trackOf(applyOps(p, r.ops), 'cellos');
+        expect(got.regions[0]?.notes.map((n) => n.art)).toEqual([pizz, harm, undefined]);
+        expect(got.articulations).toEqual(trackOf(p, 'cellos').articulations);
+        expect(r.notes).toEqual([]);
+      }
+    }
+  });
+
+  it('plays from the score in a song at another tempo, not at the first song’s times', () => {
+    const p = song();
+    p.tempo = [{ tick: 0, bpm: 60 }];
+    const note = { t: BAR, d: PPQ, p: 60, v: 90 };
+    trackOf(p, 'violins').regions = [
+      { ...newRegion(0, 2 * BAR), id: 'r', notes: [{ ...note, x: { perf: [4.02, 1, BAR, PPQ, 90], legato: true } }] },
+    ];
+    const at = (bpm: number, id = 'prj_b') => {
+      const q = { ...song(), id, tempo: [{ tick: 0, bpm }] };
+      return trackOf(paste(q, all(p, 'violins'), ['cellos']).song, 'cellos').regions[0]?.notes[0];
+    };
+    expect(at(120)).toEqual({ ...note, x: { legato: true } });
+    expect(at(60)?.x).toHaveProperty('perf');
+    expect(at(120, p.id)?.x).toHaveProperty('perf');
+  });
+
+  it('keeps the pieces of a recording that was cut together, at any tempo', () => {
+    const p = song();
+    const piece = (i: number): Region => ({
+      ...newRegion(i * BAR, BAR, `p${i}`),
+      id: `p${i}`,
+      audio: { file: 'aud_1', offset: 1 + i * 2, gain: 0, fadeIn: 0, fadeOut: 0, stretch: 1 },
+    });
+    // (a phrase of its own two bars on keeps its place in beats)
+    trackOf(p, 'vocal').regions = [piece(1), piece(0), piece(2), { ...piece(5), id: 'apart' }];
+    for (const bpm of [120, 118, 122, 60, 240]) {
+      const q = { ...song(), id: 'prj_b', tempo: [{ tick: 0, bpm }] };
+      const got = trackOf(paste(q, all(p, 'vocal'), ['double']).song, 'double').regions;
+      const [b, a, c, apart] = got as [Region, Region, Region, Region];
+      expect([a.start, b.start, c.start]).toEqual([0, a.length, a.length + b.length]);
+      expect(tickToSeconds(q.tempo, c.start + c.length)).toBeCloseTo(6, 2);
+      expect(apart.start).toBe(5 * BAR);
+      if (bpm === 120) expect(got.map((r) => [r.start, r.length])).toEqual([1, 0, 2, 5].map((i) => [i * BAR, BAR]));
+    }
+  });
+
   it('copies recordings with their takes in the order they lie, whichever was picked first', () => {
     const p = song();
     const segments = compileTempo(p, 48000);
@@ -213,6 +274,12 @@ describe('regions copied from one track and pasted on another', () => {
     expect(() => paste(once, copyRegions(p, ['answer']) as CopiedRegions, ['pad'])).toThrow(
       'That region is there already',
     );
+    // on its own track it may be, asked for as such: to put an octave on it
+    const twice = { targets: ['violins'], at: null, offers, doubled: true };
+    expect(pasteRegions(p, copyRegions(p, ['answer']) as CopiedRegions, twice).made).toHaveLength(1);
+    // (known for the same whatever order its notes' fields are in, as a song read back has them)
+    const read = parseProject(JSON.parse(JSON.stringify(paste(p, all(p, 'violins'), ['cellos']).song)));
+    expect(() => paste(read, all(p, 'violins'), ['cellos'])).toThrow('Those regions are there already');
     // (one edited since is another region)
     const edited = applyOps(once, [
       {
@@ -247,8 +314,15 @@ describe('regions copied from one track and pasted on another', () => {
     const cellos = trackOf(q, 'cellos');
     expect(cellos.regions.map((r) => [r.id, r.start])).toEqual([['theme', BAR]]);
     expect(cellos.articulations.map((a) => a.instrument)).toEqual([strings('cellos_pizz')]);
-    expect(cellos.regions[0]?.notes.map((n) => n.art)).toEqual([cellos.articulations[0]?.id, undefined, undefined]);
-    expect(moved.notes).toHaveLength(1);
+    // (the tremolo the cellos haven't plays on their own sound, and isn't forgotten)
+    expect(cellos.regions[0]?.notes.map((n) => n.art)).toEqual([cellos.articulations[0]?.id, 'trem', undefined]);
+    expect(moved.notes).toEqual(['Cellos has no tremolo: one note plays on its own sound']);
+    // moved on to a track with none, and back: as it was
+    const away = applyOps(p, moveRegions(p, to('pad', 0), offers).ops);
+    const home = moveRegions(away, [{ from: 'pad', to: 'violins', region: 'theme', start: 0 }], offers);
+    expect(trackOf(applyOps(away, home.ops), 'violins').regions.find((r) => r.id === 'theme')).toEqual(
+      trackOf(p, 'violins').regions[0],
+    );
     // in time on its own track, as ever: the one op
     expect(moveRegions(p, to('violins', BAR), offers).ops).toEqual([
       { op: 'moveRegion', from: 'violins', to: 'violins', region: 'theme', start: BAR },

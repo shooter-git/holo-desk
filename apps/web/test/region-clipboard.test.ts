@@ -11,6 +11,7 @@ import {
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type * as ActionsModule from '../src/app/actions.ts';
 import type * as BarModule from '../src/app/bar-actions.ts';
+import type * as LastCopiedModule from '../src/app/last-copied.ts';
 import type * as ClipboardModule from '../src/app/region-clipboard.ts';
 import type * as StoreModule from '../src/app/store.ts';
 import type * as EngineModule from '../src/audio/engine.ts';
@@ -36,6 +37,7 @@ let C: typeof ClipboardModule;
 let E: typeof EngineModule;
 const listeners: Record<string, ((e: unknown) => void)[]> = {};
 let words = '';
+let K: typeof LastCopiedModule;
 
 beforeAll(async () => {
   vi.stubGlobal('localStorage', new Storage());
@@ -48,7 +50,13 @@ beforeAll(async () => {
     listeners[type] = [...(listeners[type] ?? []), fn];
   });
   vi.stubGlobal('removeEventListener', () => {});
-  vi.stubGlobal('getSelection', () => ({ isCollapsed: !words, toString: () => words }));
+  vi.stubGlobal('getSelection', () => ({
+    isCollapsed: !words,
+    toString: () => words,
+    removeAllRanges: () => {
+      words = '';
+    },
+  }));
   vi.stubGlobal('document', {
     addEventListener() {},
     removeEventListener() {},
@@ -63,6 +71,7 @@ beforeAll(async () => {
   B = await import('../src/app/bar-actions.ts');
   C = await import('../src/app/region-clipboard.ts');
   E = await import('../src/audio/engine.ts');
+  K = await import('../src/app/last-copied.ts');
   (await import('../src/app/keys.ts')).installKeys();
 });
 
@@ -129,6 +138,12 @@ function press(key: string, more: Record<string, unknown> = {}): boolean {
   return taken;
 }
 
+/** A press on something in the studio (`.tracks`, `.editor-pane`…). */
+const pressOn = (...within: string[]) => {
+  const target = { closest: (q: string) => (within.includes(q) ? {} : null), tagName: 'DIV' };
+  for (const fn of listeners.pointerdown ?? []) fn({ target });
+};
+
 const open = (p: Project, patch: Partial<StoreModule.AppState> = {}) => {
   S.store.set({
     project: p,
@@ -148,6 +163,7 @@ const open = (p: Project, patch: Partial<StoreModule.AppState> = {}) => {
 
 beforeEach(() => {
   words = '';
+  pressOn('.tracks');
   open(song());
 });
 
@@ -223,6 +239,31 @@ describe('Ctrl C, X and V on the timeline', () => {
     expect(project().tracks[3]?.regions[0]?.audio?.file).toBe('aud_1');
   });
 
+  it('copies the track chosen since, not the regions the last paste left selected', () => {
+    press('c');
+    A.selectTrack('strings');
+    press('v');
+    expect(now().selectedRegions).toHaveLength(2);
+    A.selectTrack('bass');
+    expect(press('x')).toBe(false);
+    expect(on('strings')).toHaveLength(2);
+    // (nothing on the bass: nothing copied, not the strings again)
+    expect(press('c')).toBe(false);
+    A.selectTrack('vocal');
+    press('c');
+    expect(said()).toMatch(/^Copied one region of Vocal/);
+    A.selectTrack('double');
+    press('v');
+    expect(on('double')).toEqual([['Take', 1]]);
+    // they stay selected for all else, and are meant again once pressed
+    S.store.set({ selectedRegions: ['riff'] });
+    A.selectTrack('strings');
+    expect(now().selectedRegions).toEqual(['riff']);
+    S.store.set({ selectedRegions: [...now().selectedRegions] });
+    press('c');
+    expect(said()).toBe('Copied one region of Piano');
+  });
+
   it('puts several tracks’ regions back on their own tracks, or from the chosen track down', () => {
     S.store.set({ selectedRegions: ['take', 'tag', 'riff'] });
     press('c');
@@ -286,6 +327,52 @@ describe('Ctrl C, X and V on the timeline', () => {
     expect(steps()).toEqual([]);
   });
 
+  it('takes the regions pressed after words were selected, not the words', () => {
+    words = 'a reply';
+    S.store.set({ selectedRegions: ['riff'] });
+    pressOn('.editor-pane');
+    expect(press('c')).toBe(false);
+    pressOn('.tracks');
+    expect(press('c')).toBe(true);
+    expect(said()).toBe('Copied one region of Piano');
+  });
+
+  it('never cuts the region from an editor', () => {
+    const note = project().tracks[0]?.regions[0]?.notes[0] as Note;
+    S.store.set({ selectedRegions: ['riff'], selectedNotes: [note] });
+    expect(press('x')).toBe(true);
+    expect(steps()).toEqual(['Delete Note']);
+    // (once more, with no note left selected)
+    expect(press('x')).toBe(false);
+    pressOn('.editor-pane');
+    expect(press('x')).toBe(false);
+    expect(press('c')).toBe(true);
+    expect(on('piano')).toHaveLength(2);
+    pressOn('.tracks');
+    expect(press('x')).toBe(true);
+    expect(on('piano')).toEqual([['Tag', 4]]);
+  });
+
+  it('puts a recording back on the song’s list when its import was undone since', () => {
+    A.selectTrack('vocal');
+    press('c');
+    const p = project();
+    S.store.set({ project: { ...p, files: [], tracks: p.tracks.map((t) => ({ ...t, regions: [] })) } });
+    A.selectTrack('double');
+    press('v');
+    expect(project().files?.map((f) => f.id)).toEqual(['aud_1']);
+  });
+
+  it('from the bar, copies the open Score’s notes as its own keys do', () => {
+    const cuts: boolean[] = [];
+    K.setScoreCopy((cut) => cuts.push(cut) > 0);
+    B.ACTIONS.copy();
+    B.ACTIONS.cut();
+    K.setScoreCopy(null);
+    expect(cuts).toEqual([false, true]);
+    expect(steps()).toEqual([]);
+  });
+
   it('does the same from the bar', () => {
     const run = (id: string) => {
       const c = B.studioCommands().find((x) => x.id === id);
@@ -326,13 +413,40 @@ describe('a paste into another song', () => {
     expect(project().tracks[3]?.regions[0]?.audio?.file).toBe('aud_new');
     expect(project().files).toEqual([{ id: 'aud_new', name: 'Lead vocal.wav', seconds: 60, rate: 48000, channels: 1 }]);
     expect(steps()).toEqual(['Paste Region']);
+    // again: it's there, and the recording isn't brought twice; undone and pasted once more, the same one plays
+    A.selectTrack('double');
+    C.pasteHeldRegions({ at: 'same' });
+    await vi.waitFor(() => expect(said()).toBe('That region is there already'));
+    A.undo();
+    C.pasteHeldRegions({ at: 'same' });
+    await vi.waitFor(() => expect(on('double')).toEqual([['Take', 1]]));
+    expect(project().files?.map((f) => f.id)).toEqual(['aud_new']);
+    expect(asked.filter((a) => a.startsWith('POST') && a.includes('/files'))).toHaveLength(1);
+  });
+
+  it('is pasted once, pressed again while its recordings are on their way', async () => {
+    A.selectTrack('vocal');
+    press('c');
+    let sent = 0;
+    vi.stubGlobal('fetch', async (_url: string, init?: { method?: string }) => {
+      await new Promise((r) => setTimeout(r, 5));
+      return init?.method === 'POST'
+        ? new Response(JSON.stringify({ id: `aud_${++sent}x` }), { status: 201 })
+        : new Response('RIFF');
+    });
+    open({ ...song('prj_twice'), files: [] }, { selectedTrack: 'double' });
+    press('v');
+    press('v');
+    await vi.waitFor(() => expect(on('double')).toEqual([['Take', 1]]));
+    await new Promise((r) => setTimeout(r, 30));
+    expect([on('double'), sent]).toEqual([[['Take', 1]], 1]);
   });
 
   it('pastes nothing when they can’t be read, or another song is opened meanwhile', async () => {
     A.selectTrack('vocal');
     press('c');
     vi.stubGlobal('fetch', async () => new Response('', { status: 404 }));
-    open(song('prj_other'), { selectedTrack: 'double' });
+    open(song('prj_unread'), { selectedTrack: 'double' });
     C.pasteHeldRegions();
     await vi.waitFor(() => expect(said()).toMatch(/^Not pasted: /));
     expect(steps()).toEqual([]);
@@ -347,7 +461,7 @@ describe('a paste into another song', () => {
         : new Response('RIFF');
     });
     C.pasteHeldRegions();
-    open(song('prj_third'), { selectedTrack: 'double' });
+    open(song('prj_fourth'), { selectedTrack: 'double' });
     go();
     await new Promise((r) => setTimeout(r, 20));
     expect(on('double')).toEqual([]);

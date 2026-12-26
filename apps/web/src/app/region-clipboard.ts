@@ -22,11 +22,17 @@ import { apply, refreshRouting, showNow } from './actions.ts';
 import { bringFile } from './fx-clipboard.ts';
 import { copied, lastCopied } from './last-copied.ts';
 import { offersFor } from './note-shaping.ts';
+import { regionsMeant } from './region-choice.ts';
 import { shownTracks } from './shown-tracks.ts';
 import { store, toast } from './store.ts';
 import { selectedTracks } from './track-selection.ts';
 
 let held: CopiedRegions | null = null;
+/** Recordings brought into a song by a paste, by the song and what they were in theirs: once is enough. */
+const brought = new Map<string, AudioFile>();
+const broughtAs = (song: string, from: string, file: string) => `${song} ${from} ${file}`;
+/** The song a paste is still bringing recordings into. */
+let bringing: string | null = null;
 /** The track that was selected when they were copied. */
 let from: string | null = null;
 
@@ -46,7 +52,7 @@ function hold(c: CopiedRegions): void {
 }
 
 /**
- * Copy the selected regions, or with none selected all of the selected tracks' (as Split takes them).
+ * Copy the selected regions, or with none selected (or a track chosen since) all of the selected tracks'.
  * Cut takes selected regions alone, never a whole track's. False when there are none.
  */
 export function copySelectedRegions(cut = false): boolean {
@@ -54,7 +60,7 @@ export function copySelectedRegions(cut = false): boolean {
   const p = s.project;
   if (!p) return false;
   // (an id an undo has taken away since isn't selected any more)
-  const picked = copyRegions(p, s.selectedRegions);
+  const picked = copyRegions(p, regionsMeant(s));
   if (!picked) return !cut && copyTrackRegions(selectedTracks(s));
   if (cut) {
     const ops: Op[] = picked.lanes.flatMap((l) =>
@@ -124,25 +130,40 @@ export function pasteHeldRegions(to: PasteAt = {}): boolean {
     say(err);
     return true;
   }
-  if (c.song === p.id || !c.files.length) paste(p, c, where, []);
-  else void pasteFrom(p.id, c, where);
+  // (a recording an undo has taken off the song's list since is put back on it)
+  if (c.song === p.id || !c.files.length) paste(p, c, where, c.song === p.id ? adding(c.files) : []);
+  // (pressed again while they're on their way: they're coming)
+  else if (bringing !== p.id) void pasteFrom(p.id, c, where);
   return true;
 }
 
+const adding = (files: Iterable<AudioFile>): Op[] => [...files].map((file) => ({ op: 'addFile', file }));
+
 /** Regions of another song: their recordings copied into this one's files, then pasted. */
 async function pasteFrom(song: string, c: CopiedRegions, where: ReturnType<typeof placed>): Promise<void> {
-  toast('Copying their recordings into this song…', 'info', 2600);
   const files = new Map<string, AudioFile>();
-  try {
-    await Promise.all(
-      c.files.map(async (f) => {
-        const { id } = await bringFile(c.song, song, f.id, f.name);
-        files.set(f.id, { ...f, id });
-      }),
-    );
-  } catch (err) {
-    toast(`Not pasted: ${err instanceof Error ? err.message : String(err)}`, 'error');
-    return;
+  for (const f of c.files) {
+    const had = brought.get(broughtAs(song, c.song, f.id));
+    if (had) files.set(f.id, had);
+  }
+  if (files.size < c.files.length) {
+    toast('Copying their recordings into this song…', 'info', 2600);
+    bringing = song;
+    try {
+      await Promise.all(
+        c.files.map(async (f) => {
+          if (files.has(f.id)) return;
+          const { id } = await bringFile(c.song, song, f.id, f.name);
+          files.set(f.id, { ...f, id });
+          brought.set(broughtAs(song, c.song, f.id), { ...f, id });
+        }),
+      );
+    } catch (err) {
+      toast(`Not pasted: ${err instanceof Error ? err.message : String(err)}`, 'error');
+      return;
+    } finally {
+      bringing = null;
+    }
   }
   const p = store.get().project;
   // (another song was opened meanwhile: it isn't what was asked for)
@@ -159,12 +180,7 @@ async function pasteFrom(song: string, c: CopiedRegions, where: ReturnType<typeo
       })),
     })),
   };
-  paste(
-    p,
-    mine,
-    where,
-    [...files.values()].map((file) => ({ op: 'addFile', file })),
-  );
+  paste(p, mine, where, adding(files.values()));
 }
 
 function paste(p: Project, c: CopiedRegions, where: ReturnType<typeof placed>, first: Op[]): void {

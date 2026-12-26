@@ -80,6 +80,8 @@ export type BarState = Pick<
   /** What was copied last and is there to paste, and whether any regions are (nothing, where they're left out). */
   copied?: 'notes' | 'regions' | null;
   regionsHeld?: boolean;
+  /** The regions Copy and Cut mean (region-choice.ts): those selected, where it's left out. */
+  regionsMeant?: readonly string[];
   /** What this device's bounces are written as (a WAV, where it's left out). */
   bounceAs?: AppState['bounceAs'];
 };
@@ -183,6 +185,7 @@ const GROUP_WEIGHT = 0.4;
 const song = (s: BarState) => s.project !== null;
 const someNotes = (s: BarState) => s.selectedNotes.length > 0;
 const someRegions = (s: BarState) => s.selectedRegions.length > 0;
+const meant = (s: BarState) => (s.regionsMeant ?? s.selectedRegions).length;
 const selected = (s: BarState) => s.project?.tracks.find((t) => t.id === s.selectedTrack) ?? null;
 /** The tracks selected: the selected one, and any selected with it. */
 const chosen = (s: BarState) =>
@@ -512,22 +515,22 @@ export function commandTable(s: BarState, act: Actions): Command[] {
       id: 'copy',
       title: someNotes(s)
         ? 'Copy the notes'
-        : regions
-          ? `Copy the region${regions > 1 ? 's' : ''}`
+        : meant(s)
+          ? `Copy the region${meant(s) > 1 ? 's' : ''}`
           : 'Copy the track’s regions',
       group: 'Edit',
       keys: 'Ctrl C',
       also: 'clipboard part another track',
-      available: (x) => someNotes(x) || regionsInPlay(x).length > 0,
+      available: (x) => someNotes(x) || regionsInPlay(meant(x) ? x : { ...x, selectedRegions: [] }).length > 0,
       run: act.copy,
     },
     {
       id: 'cut',
-      title: someNotes(s) ? 'Cut the notes' : `Cut the region${regions > 1 ? 's' : ''}`,
+      title: someNotes(s) ? 'Cut the notes' : `Cut the region${meant(s) > 1 ? 's' : ''}`,
       group: 'Edit',
       keys: 'Ctrl X',
       also: 'clipboard move',
-      available: (x) => someNotes(x) || someRegions(x),
+      available: (x) => someNotes(x) || meant(x) > 0,
       run: act.cut,
     },
     {

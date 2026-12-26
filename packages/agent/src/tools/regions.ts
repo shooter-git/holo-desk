@@ -334,7 +334,7 @@ export const regions: Tool = {
   name: 'regions',
   kind: 'change',
   summary:
-    'Edit regions (the blocks on the tracks), audio or MIDI. "region" is its id, its name, or "selected" (what\'s selected in the studio), or "all" with "track" (every one there); with only "track", the region there ("at" for split) or its only one. Actions: show (a track\'s regions, or one in detail with its lanes); split at "at" (one position or several, e.g. "17 21 25", to chop); delete (with "confirm": true); copy or move to "at" and/or "to_track" (a whole part onto another track, at the same places: copy, "region": "all", "track", "to_track"); repeat it "times" after itself; trim its "start" and/or "end" (positions); gain "db" (audio: the region\'s gain, 0 as recorded; MIDI: scales velocities, −6 about halves them); fade "fade_in"/"fade_out" in seconds (MIDI: a velocity ramp); stretch by "ratio" (2 twice as long; audio keeps its pitch) or to an "end"; match the song to a recording: its tempo ("bpm", else as read when it\'s steady; 0 leaves the song\'s), its key ("key", else as read when it\'s clear; "keep" leaves the song\'s) and the recording moved, half a bar at most, so its first full bar is on a bar line ("line_up"), all one step: recordings keep their time, notes their bars; mute, unmute; rename to "name"; quantize (MIDI) to "unit" at "strength" %, its off-steps late by "swing" % (straight grids only: 1/8, 1/16…; about 67 is a triplet feel); transpose (MIDI) by "semitones"; into_key (MIDI): its notes outside the song\'s key move to the nearest note of the key (the one in force where each starts); cc (MIDI): a controller or pitch-bend "lane" ("1" mod, "7", "11" expression, "64" sustain, "pb", "at") written as "points" (position=value, replacing the lane from the first point to the last), or "clear", or shown. Examples: {"action": "split", "track": "Vocal", "at": "17"}; {"action": "fade", "region": "selected", "fade_out": 1.5}; {"action": "cc", "region": "rgn_…", "lane": "pb", "points": "9=0 9.3=4096 10=0"}. ' +
+    'Edit regions (the blocks on the tracks), audio or MIDI. "region" is its id, its name, or "selected" (what\'s selected in the studio), or "all" with "track" (every one there); with only "track", the region there ("at" for split) or its only one. Actions: show (a track\'s regions, or one in detail with its lanes); split at "at" (one position or several, e.g. "17 21 25", to chop); delete (with "confirm": true); copy or move to "at" and/or "to_track" (a whole part onto another track, at the same places: copy, "region": "all", "track", "to_track"); repeat it "times" after itself ("all": the whole part after itself); trim its "start" and/or "end" (positions); gain "db" (audio: the region\'s gain, 0 as recorded; MIDI: scales velocities, −6 about halves them); fade "fade_in"/"fade_out" in seconds (MIDI: a velocity ramp); stretch by "ratio" (2 twice as long; audio keeps its pitch) or to an "end"; match the song to a recording: its tempo ("bpm", else as read when it\'s steady; 0 leaves the song\'s), its key ("key", else as read when it\'s clear; "keep" leaves the song\'s) and the recording moved, half a bar at most, so its first full bar is on a bar line ("line_up"), all one step: recordings keep their time, notes their bars; mute, unmute; rename to "name"; quantize (MIDI) to "unit" at "strength" %, its off-steps late by "swing" % (straight grids only: 1/8, 1/16…; about 67 is a triplet feel); transpose (MIDI) by "semitones"; into_key (MIDI): its notes outside the song\'s key move to the nearest note of the key (the one in force where each starts); cc (MIDI): a controller or pitch-bend "lane" ("1" mod, "7", "11" expression, "64" sustain, "pb", "at") written as "points" (position=value, replacing the lane from the first point to the last), or "clear", or shown. Examples: {"action": "split", "track": "Vocal", "at": "17"}; {"action": "fade", "region": "selected", "fade_out": 1.5}; {"action": "cc", "region": "rgn_…", "lane": "pb", "points": "9=0 9.3=4096 10=0"}. ' +
     NOTE_ACTIONS_HELP +
     ' Examples: {"action": "articulation", "track": "Violins", "start": "9", "end": "13", "articulation": "pizz"}; {"action": "shape", "region": "selected", "shape": "slur"}.',
   args: [
@@ -439,6 +439,7 @@ export const regions: Tool = {
     }
     const found = await regionsRef(ctx, project, str(args, 'region'), str(args, 'track'), splitAt);
     const named = found.length === 1 ? `"${found[0]?.region.name || 'the region'}"` : plural(found.length, 'region');
+    const whole = found.length > 1 && /^all$/i.test(str(args, 'region')?.trim() ?? '');
     const ops: Op[] = [];
     let label = '';
     const midiOnly = (what: string) => {
@@ -498,10 +499,12 @@ export const regions: Tool = {
                 : `"${region.name}" is MIDI: it goes on an instrument track, and ${dest.name} is an audio track`,
             );
           if (action !== 'repeat') continue;
+          // (all of a track's go after themselves as one, not each on the next)
+          const every = whole ? Math.max(...found.map((f) => end(f.region))) - first : region.length;
           for (let k = 1; k <= (num(args, 'times') ?? 1); k++) {
             const id = newId('rgn');
             made.push(id);
-            const start = region.start + k * region.length;
+            const start = region.start + k * every;
             ops.push({ op: 'addRegion', track: dest.id, region: { ...structuredClone(region), id, start } });
           }
         }
@@ -528,7 +531,8 @@ export const regions: Tool = {
             ) as CopiedRegions;
             try {
               const targets = clip.lanes.map((l) => to?.id ?? l.track);
-              done = pasteRegions(project, clip, { targets, at: at ?? null, offers });
+              // (in place on its own track is to layer it: that's what was asked for)
+              done = pasteRegions(project, clip, { targets, at: at ?? null, offers, doubled: true });
             } catch (err) {
               throw new ToolError(err instanceof Error ? err.message : String(err));
             }

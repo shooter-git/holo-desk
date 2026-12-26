@@ -1307,7 +1307,7 @@ export function AudioNotes() {
       if (!base || !ctx || !sel.length) handled = false;
       else if (key === 'c') copySelected(base, sel);
       else pasteKey(base, sel, ctx, e.shiftKey ? 'settings' : 'sound');
-    } else if (ctrl && !e.altKey && key === 'x' && sel.length) {
+    } else if (ctrl && !e.altKey && key === 'x') {
       // (a recording's notes can't be cut out of it, and it isn't the region that's meant)
     } else if (ctrl || e.altKey) handled = false;
     else if (key === 'Delete' || key === 'Backspace') {

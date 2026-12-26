@@ -2524,6 +2524,9 @@ export function TracksArea() {
     // scrolls on from there and selects nothing
     if (tracksView.stopFling() && touch) {
       lastTap.current = 0;
+      // (what a tap or a hold does is of the press before, somewhere else)
+      menuAt.current = null;
+      tapAt.current = null;
       panDrag(e);
       return;
     }
@@ -2538,7 +2541,9 @@ export function TracksArea() {
     }
     if (isMenuPress(e)) {
       if (h?.region) {
-        if (!selectedRegions.has(h.region.id)) store.set({ selectedRegions: [h.region.id], selectedTrack: h.track.id });
+        // (pressed again, they're what's meant: region-choice.ts)
+        if (selectedRegions.has(h.region.id)) store.set({ selectedRegions: [...selectedRegionsList] });
+        else store.set({ selectedRegions: [h.region.id], selectedTrack: h.track.id });
         regionMenu(e.clientX, e.clientY, h.region, h.track);
       } else if (h) laneMenu(e.clientX, e.clientY, h.track, x);
       return;
@@ -2597,7 +2602,7 @@ export function TracksArea() {
         ? selection.filter((id) => id !== region.id)
         : [...selection, region.id];
     } else if (!selectedRegions.has(region.id)) selection = [region.id];
-    store.set({ selectedRegions: selection });
+    store.set({ selectedRegions: [...selection] });
     // a finger held on the region opens its menu
     menuAt.current = (ev) => regionMenu(ev.clientX, ev.clientY, region, h.track);
     if (h.edge === 'right') resizeDrag(e, region, h.track, e.altKey && !!region.audio);

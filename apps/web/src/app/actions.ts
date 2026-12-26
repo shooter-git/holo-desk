@@ -136,6 +136,7 @@ import { offerMatches } from './match-recording.ts';
 import { mergeSongs } from './merge-songs.ts';
 import { drawnOn } from './note-shaping.ts';
 import { playStart, stopAgain } from './play-start.ts';
+import { trackChosen } from './region-choice.ts';
 import { nearestShown, type Show, type Sight, selectionInSight, songIndex, stepShown } from './shown-tracks.ts';
 import { type AppState, type CycleFrom, openBar, type Step, store, toast } from './store.ts';
 import { TakeSender } from './take-sender.ts';
@@ -2781,6 +2782,7 @@ export function secondsBetween(project: Project, from: number, to: number): numb
 // ---- tracks ----
 
 export function selectTrack(id: string | null): void {
+  trackChosen();
   // (that track alone: a selection of several ends, and "Select more" with it)
   store.set({ selectedTrack: id, selectedNotes: [], moreTracks: [], picking: false });
   refreshRouting();

@@ -820,6 +820,9 @@ export class AudioEngine {
         // the playhead keeps its place in the music (its frame alone would have moved with the tempo)
         if (tick !== null && tick >= 0 && Math.round(tickToFrame(this.segments, tick)) !== this.songFrame())
           this.locateAt(tick, tick === was);
+        // (the cycle straight after, before the song is laid out again: HO[LO] Engine plays on meanwhile,
+        // and could pass the cycle's end where it is now, and never go round)
+        this.syncCycle(project);
       }
       const from = this.graphFrom;
       const listen = this.listening ? JSON.stringify(this.listening) : '';
@@ -910,6 +913,10 @@ export class AudioEngine {
       this.refreshPatchClips(project);
     }
     this.syncInputs(written);
+    this.syncCycle(project);
+  }
+
+  private syncCycle(project: Project): void {
     const c = project.cycle;
     this.cycle = c;
     const cycleKey = `${c.on}:${c.start}:${c.end}:${this.tempoGen}`;

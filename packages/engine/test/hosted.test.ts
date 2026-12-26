@@ -1,4 +1,4 @@
-import { newBus, newProject, newRegion, newTrack, PPQ, type Project } from '@holo/session';
+import { newBus, newPlugin, newProject, newRegion, newTrack, PPQ, type Project } from '@holo/session';
 import { describe, expect, it } from 'vitest';
 import { aheadOwners, aheadPlan } from '../src/ahead.ts';
 import { compileGraph, compileTempo, compileTrack, frameToTick, meterTicks, tickToFrame } from '../src/compile.ts';
@@ -243,12 +243,13 @@ describe('a plugin on a networked host playing the song', () => {
   /** The song played: `run` plays on for so many beats and says the notes and pedal that went to the plugin, `edit` changes its notes. */
   const played = (
     notes: ReturnType<typeof region>,
-    { from = 0, cycle: to = 0, midiFx = [] as Project['tracks'][number]['midiFx'] } = {},
+    { from = 0, cycle: to = 0, lead = LEAD, midiFx = [] as Project['tracks'][number]['midiFx'] } = {},
   ) => {
     const p = song();
     const t = p.tracks[0] as Project['tracks'][number];
     t.midiFx = midiFx;
     const bridge = new Networked();
+    bridge.lead = lead;
     let segments = compileTempo(p, SR);
     const core = new EngineCore(SR, () => {});
     core.hosted = bridge;
@@ -293,13 +294,13 @@ describe('a plugin on a networked host playing the song', () => {
       );
     };
     /** The tempo changes as the studio does it: the playhead to its own place in the music if that has moved, the song's events anew. */
-    const tempo = (bpm: number | [beat: number, bpm: number][], notes: ReturnType<typeof region>) => {
+    const tempo = (bpm: number | [beat: number, bpm: number][], notes: ReturnType<typeof region>, countIn = false) => {
       const points = typeof bpm === 'number' ? [[0, bpm] as const] : bpm;
       const next = { ...p, tempo: points.map(([beat, x]) => ({ tick: beats(beat), bpm: x })) };
       const was = segments;
       segments = compileTempo(next, SR);
       core.receive({ type: 'tempo', segments, ppq: PPQ, ...meterTicks(next) });
-      const frame = Math.round(tickToFrame(segments, frameToTick(was, pos)));
+      const frame = countIn ? pos : Math.round(tickToFrame(segments, frameToTick(was, pos)));
       if (frame !== pos) core.receive({ type: 'locate', frame, same: true });
       pos = frame;
       edit(notes);
@@ -475,6 +476,62 @@ describe('a plugin on a networked host playing the song', () => {
     s.play(0, 0.5);
     expect(s.run(0)).toEqual([[EV_ON, 50]]);
     expect(s.run(1)).toEqual([]);
+  });
+
+  it('is in time from the first note on when the tempo changes in the count-in', () => {
+    const notes = region(Array.from({ length: 16 }, (_, i) => [i / 2, i / 2 + 0.25, 50 + i]));
+    for (const bpm of [240, 60, 45, 30]) {
+      const s = played(notes);
+      s.stop();
+      s.play(0, 4);
+      // (no place in the music to go to before the song's start: the studio only sends the tempo and the song)
+      s.run(1);
+      s.tempo(bpm, notes, true);
+      // three beats of the count-in left, at 120, and the first note is a lead (one of them) ahead
+      const on = s.timed(12).filter(([, kind]) => kind === EV_ON);
+      expect(on.length, `at ${bpm}`).toBeGreaterThan(3);
+      on.forEach(([at], i) => {
+        expect(at, `note ${i + 1} at ${bpm}`).toBeCloseTo(2 + (i / 2) * (120 / bpm), 1);
+      });
+    }
+  });
+
+  it('leaves the playhead where every other engine has it when a cycle’s new place comes after the tempo’s', () => {
+    // (the engines beside this one play no networked plugin: they go round where the last message said)
+    const notes = region(rising(90));
+    const [slower, faster] = [100, 150].map((bpm) => {
+      const s = played(notes, { cycle: 4 });
+      s.run(bpm === 100 ? 3.32 : 3.98);
+      const [plain, alone] = [s, played(notes, { cycle: 4, lead: 0 })];
+      alone.run(bpm === 100 ? 3.32 : 3.98);
+      for (const x of [plain, alone]) {
+        x.tempo(bpm, notes);
+        x.run(0.04);
+        x.cycle(4);
+      }
+      expect(plain.core).toHaveProperty('pos', (alone.core as unknown as { pos: number }).pos);
+      // and the plugin goes on from there: its notes in the song's order, none of them twice
+      plain.run(1.2);
+      return struck(plain.run(1));
+    }) as [number[], number[]];
+    for (const on of [slower, faster]) {
+      expect(on.length).toBeGreaterThan(2);
+      on.slice(1).forEach((key, i) => {
+        expect([1, -15]).toContain(key - (on[i] as number));
+      });
+    }
+  });
+
+  it('is sent a chord from one key at once, also while it waits for the song', () => {
+    const s = played(region([[0, 16, 30]]), { midiFx: [newPlugin('chord', { chord: 0 })] });
+    s.run(4);
+    // half the tempo: it has been sent twice as far as it should have, and waits a lead
+    s.tempo(60, region([[0, 16, 30]]));
+    s.run(0.1);
+    s.live(0x90, 60, 100, 1);
+    expect(s.run(0)).toEqual([60, 64, 67].map((key) => [EV_ON, key]));
+    s.live(0x80, 60, 0, 1);
+    expect(s.run(0)).toEqual([60, 64, 67].map((key) => [EV_OFF, key]));
   });
 
   it('ends a note that has gone, once, and no other', () => {

@@ -927,6 +927,8 @@ export async function resolveConflict(keep: 'mine' | 'theirs'): Promise<void> {
   const s = store.get();
   if (!s.project) return;
   const theirs = await api.project(s.project.id);
+  // (another song opened while it came: this one's answer isn't that one's)
+  if (store.get().project?.id !== theirs.id) return;
   if (keep === 'theirs') {
     // (this studio's changes, kept on the device until saved, go too)
     load(theirs, { discard: true });
@@ -1121,11 +1123,14 @@ let opens = 0;
  * left, that one is saved first (`saveBeforeLeaving`), with the agent's changes held meanwhile (they'd
  * make the song unsaved again as fast as it's saved; held, they're answered as not gone in once the
  * other song is open, and the host saves them), and it's kept on this device as saved, even with no
- * history, so what the agent does from here on comes back as its step. Whether it opened (not: another
- * song was asked for meanwhile).
+ * history, so what the agent does from here on comes back as its step. `coming`: the song, on its way
+ * from the host. Whether it opened (not: another song was asked for meanwhile).
  */
-async function openSong(next: Project): Promise<boolean> {
-  const mine = ++opens;
+async function openSong(coming: Promise<Project> | Project, mine = ++opens): Promise<boolean> {
+  // (its turn, `mine`, is taken as it's asked for, not when it has come: the last one asked for is the
+  // one that opens)
+  const next = await coming;
+  if (mine !== opens) return false;
   if (next.id === store.get().project?.id || !agentBusyHere()) {
     load(next);
     return true;
@@ -1214,7 +1219,7 @@ const songState: SongState = {
 
 export async function openProject(id: string): Promise<void> {
   try {
-    if (await openSong(await api.project(id))) store.set({ dialog: null });
+    if (await openSong(api.project(id))) store.set({ dialog: null });
   } catch (err) {
     // (a song that's gone has no reply left to read: the bar's dot for it goes)
     if (err instanceof ApiError && err.status === 404) agent.dispatch({ type: 'seen', project: id });
@@ -1247,7 +1252,7 @@ export async function renameSong(id: string, title: string): Promise<boolean> {
 }
 
 export async function createProject(title = 'Untitled'): Promise<void> {
-  if (await openSong(await api.create(title))) store.set({ dialog: null });
+  if (await openSong(api.create(title))) store.set({ dialog: null });
 }
 
 /** Songs this studio is moving to the bin: the host's word that one is gone is this studio's own doing. */
@@ -1311,7 +1316,7 @@ export async function songBinned(id: string, title?: string): Promise<void> {
         'info',
         8000,
       );
-    await openSong(await api.create('Untitled'));
+    await openSong(api.create('Untitled'));
   } catch (err) {
     toast(err instanceof Error ? err.message : String(err), 'error', 8000);
   } finally {
@@ -1323,6 +1328,8 @@ export async function songBinned(id: string, title?: string): Promise<void> {
 export const IMPORT_ACCEPT = '.holo,.mid,.midi,audio/midi,.musicxml,.xml,.mxl';
 
 export async function importMidiFile(file: File): Promise<void> {
+  // (its turn to open from now: another song asked for while the file is read is the one that opens)
+  const turn = ++opens;
   try {
     // a song file (another computer's Export › Song file), a score (MusicXML, .mxl) or a MIDI file, by its name
     const song = /\.holo$/i.test(file.name);
@@ -1336,7 +1343,10 @@ export async function importMidiFile(file: File): Promise<void> {
       await library.refresh();
       library.forgetFailed();
     }
-    if (!(await openSong(project))) return;
+    if (!(await openSong(project, turn))) {
+      toast(`Imported ${file.name}: it’s in Songs`);
+      return;
+    }
     if (score) store.set({ editor: 'piano', noteView: 'score', scoreAll: true });
     store.set({ dialog: null });
     // (what each part plays now, and a pack that would sound better, said once)
@@ -1694,10 +1704,11 @@ export function ensureAudio(): Promise<void> {
   if (!starting) {
     starting = (async () => {
       try {
+        // (known before it starts: an armed track's input opens as soon as the audio runs)
+        engine.setAutoMonitor(store.get().autoMonitor);
+        void engine.setInput(store.get().inputDevice);
         await startEngine();
         store.set({ audioReady: true });
-        engine.setAutoMonitor(store.get().autoMonitor);
-        await engine.setInput(store.get().inputDevice);
         const p = store.get().project;
         if (p) {
           openingSong(p, loadOpenSong);
@@ -1973,9 +1984,15 @@ function startOf(p: Project, record: boolean, at?: number): number {
  * `go` once what it will play is in (`coming`: how much is still on its way, asked again whenever the
  * song's sounds or its note edits change): at once if it is; else the transport says it's waiting,
  * and Play pressed again (or Stop) calls it off (`off`). A wait that stops moving (a file that never
- * comes) doesn't hold it up for good: it goes anyway, and says so.
+ * comes) doesn't hold it up for good: it goes anyway, and says so (`late`).
  */
-function whenReady(coming: () => number, waiting: 'play' | 'record', go: () => void, off?: () => void): void {
+function whenReady(
+  coming: () => number,
+  waiting: 'play' | 'record',
+  go: () => void,
+  off?: () => void,
+  late: () => string = () => 'Some sounds are still loading: they come in as they arrive',
+): void {
   if (!coming()) {
     go();
     return;
@@ -1985,7 +2002,7 @@ function whenReady(coming: () => number, waiting: 'play' | 'record', go: () => v
   let stall = window.setTimeout(stalled, STALLED);
   function stalled() {
     finish();
-    toast('Some sounds are still loading: they come in as they arrive', 'info', 6000);
+    toast(late(), 'info', 6000);
     go();
   }
   const check = () => {
@@ -2017,7 +2034,7 @@ function whenReady(coming: () => number, waiting: 'play' | 'record', go: () => v
 /**
  * Play (or record) once the song's sounds are in, and the note edits of its first seconds rendered
  * (so a tuned note is heard tuned from the start, not the recording first): at once if they are; else
- * the transport says it's waiting, as `whenReady` does.
+ * the transport says it's waiting, as `whenReady` does. Recording waits for the microphone too.
  */
 function playWhenLoaded(record: boolean): void {
   const notesComing = () => {
@@ -2027,10 +2044,17 @@ function playWhenLoaded(record: boolean): void {
     const until = secondsToTick(p.tempo, tickToSeconds(p.tempo, from) + NOTES_AHEAD_S);
     return engine.patchesComing(engine.patchesWithin(p, from, until));
   };
+  // (recording, the microphone too: a take begun while it opens would begin with silence)
+  const inputComing = () => (record && engine.inputComing ? 1 : 0);
   whenReady(
-    () => soundsComing() + notesComing(),
+    () => soundsComing() + notesComing() + inputComing(),
     record ? 'record' : 'play',
     () => play(record),
+    undefined,
+    () =>
+      inputComing()
+        ? 'The microphone hasn’t opened yet: recording without it until it does'
+        : 'Some sounds are still loading: they come in as they arrive',
   );
 }
 
@@ -3678,7 +3702,7 @@ export async function keepBoth(ask: {
 }): Promise<void> {
   store.set({ sendConflict: null });
   try {
-    if (await openSong(await api.openPiece(ask.creation, ask.piece, 'new', ask.creationId)))
+    if (await openSong(api.openPiece(ask.creation, ask.piece, 'new', ask.creationId)))
       toast(
         `${ask.title ? `${ask.title}’s copy` : 'Its copy'} is open as a new song; the one you were in is as you left it, not sent`,
         'info',
@@ -3692,7 +3716,7 @@ export async function keepBoth(ask: {
 /** A piece of a creation (`id`: the creation's, when it has one) opened as the song it is in the creation. */
 export async function openPiece(creation: string, piece: string, id?: string | null): Promise<void> {
   try {
-    if (await openSong(await api.openPiece(creation, piece, 'replace', id))) store.set({ dialog: null });
+    if (await openSong(api.openPiece(creation, piece, 'replace', id))) store.set({ dialog: null });
   } catch (err) {
     toast(err instanceof Error ? err.message : String(err), 'error', 8000);
   }

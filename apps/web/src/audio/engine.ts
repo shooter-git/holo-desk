@@ -38,7 +38,6 @@ import {
   type PartPlans,
   type PatchJob,
   type PerformanceManifest,
-  type PreparedImpulse,
   partArticulations,
   partInstruments,
   partSamples,
@@ -96,7 +95,9 @@ import { companion, STUDIO_ENGINE } from './companion.ts';
 import { engineRate } from './engine-rate.ts';
 import { audioFiles } from './files.ts';
 import { hosted } from './hosted.ts';
+import type { ImpulseMade } from './impulse.worker.ts';
 import ImpulseWorker from './impulse.worker.ts?worker';
+import { keepImpulse } from './impulse-cache.ts';
 import { Latest } from './latest.ts';
 import { type Listening, listeningCopy } from './listening.ts';
 import { OnceAFrame } from './once-a-frame.ts';
@@ -1837,8 +1838,10 @@ export class AudioEngine {
         this.impulsesSent.delete(key);
         for (const fn of this.errorListeners) fn(error);
       };
-      w.onmessage = (e: MessageEvent<{ key: string; data?: PreparedImpulse; error?: string; stale?: boolean }>) => {
-        const { key: k, data, error, stale } = e.data;
+      w.onmessage = (e: MessageEvent<ImpulseMade>) => {
+        const { key: k, data, packed, error, stale } = e.data;
+        // (kept from here: the worker goes as soon as its hall is in, and a save of its own would go with it)
+        if (packed) void keepImpulse(job.engine, k, packed);
         // (only the latest job for the key: an older one's, for an install let go of since, is dropped)
         const latest = this.impulseMade.is(k, job.made);
         if (data && latest && this.impulsesSent.has(k)) {
@@ -1957,38 +1960,60 @@ export class AudioEngine {
       // (HO[LO] Engine records from the system's default input itself)
       this.inputWanted = specs.length > 0 && !this.remote;
     }
-    if (this.inputWanted && !this.inputSource && !this.inputOpening && this.started) {
-      this.inputOpening = this.openInput().finally(() => {
-        this.inputOpening = null;
-      });
-    } else if (!this.inputWanted && this.inputSource) this.closeInput();
+    if (this.inputWanted && !this.inputSource && this.started) void this.openInput();
+    else if (!this.inputWanted && this.inputSource) this.closeInput();
   }
 
-  private async openInput(): Promise<void> {
-    const ctx = this.ctx;
-    const node = this.node;
-    if (!ctx || !node) return;
-    try {
-      const stream = await navigator.mediaDevices.getUserMedia({
-        audio: {
-          ...(this.inputDevice ? { deviceId: { exact: this.inputDevice } } : {}),
-          echoCancellation: false,
-          noiseSuppression: false,
-          autoGainControl: false,
-          channelCount: { ideal: 2 },
-        },
+  /** The input opened, once: asked again while it opens (the browser may be asking the user), it's the same one. */
+  private openInput(): Promise<void> {
+    if (!this.inputOpening) {
+      this.inputOpening = this.openChosen().finally(() => {
+        this.inputOpening = null;
+        this.pendingChanged();
       });
-      if (this.ctx !== ctx || !this.inputWanted) {
-        for (const t of stream.getTracks()) t.stop();
-        return;
-      }
-      this.inputStream = stream;
-      this.inputSource = ctx.createMediaStreamSource(stream);
-      this.inputSource.connect(node);
-    } catch (err) {
-      const message = err instanceof Error ? err.message : String(err);
-      for (const fn of this.inputListeners) fn(message);
+      this.pendingChanged();
     }
+    return this.inputOpening;
+  }
+
+  /** The input chosen by the time it's there: another chosen while one opens is opened in its place. */
+  private async openChosen(): Promise<void> {
+    while (this.ctx && this.node) {
+      const device = this.inputDevice;
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({
+          audio: {
+            ...(device ? { deviceId: { exact: device } } : {}),
+            echoCancellation: false,
+            noiseSuppression: false,
+            autoGainControl: false,
+            channelCount: { ideal: 2 },
+          },
+        });
+        // (the audio thread as it is now: the audio may have started again meanwhile)
+        const { ctx, node } = this;
+        const wanted = ctx && node && this.inputWanted;
+        if (!wanted || device !== this.inputDevice) {
+          for (const t of stream.getTracks()) t.stop();
+          if (wanted) continue;
+          return;
+        }
+        this.inputStream = stream;
+        this.inputSource = ctx.createMediaStreamSource(stream);
+        this.inputSource.connect(node);
+      } catch (err) {
+        // (one no longer asked for couldn't be opened: the one that is gets its turn)
+        if (device !== this.inputDevice && this.inputWanted) continue;
+        const message = err instanceof Error ? err.message : String(err);
+        for (const fn of this.inputListeners) fn(message);
+      }
+      return;
+    }
+  }
+
+  /** The input is on its way (the browser may be asking the user for the microphone). */
+  get inputComing(): boolean {
+    return this.inputOpening !== null;
   }
 
   private closeInput(): void {
@@ -2014,6 +2039,7 @@ export class AudioEngine {
   /** The input audio tracks record from ('' = the system's default). */
   async setInput(deviceId: string): Promise<void> {
     this.inputDevice = deviceId;
+    if (this.inputOpening) return this.inputOpening;
     if (!this.inputSource) return;
     this.closeInput();
     if (this.inputWanted) await this.openInput();

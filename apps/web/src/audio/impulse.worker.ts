@@ -9,9 +9,10 @@ import {
   type ImpulseSource,
   impulseBuffers,
   impulseFromAudio,
+  type PreparedImpulse,
   prepareImpulse,
 } from '@holo/engine';
-import { keepImpulse, keptImpulse, packImpulse } from './impulse-cache.ts';
+import { keptImpulse, packImpulse } from './impulse-cache.ts';
 import { fetchSpace, StalePack } from './pack-fetch.ts';
 import { impulseUrl } from './pack-urls.ts';
 
@@ -23,6 +24,15 @@ interface Job {
   engine: string;
   /** A pack's response: by its sha256 (as the library lists it). */
   ask?: { h?: string };
+}
+
+/** What comes back: the response; a hall made now, packed too, for the page to keep; or what went wrong. */
+export interface ImpulseMade {
+  key: string;
+  data?: PreparedImpulse;
+  packed?: ArrayBuffer;
+  error?: string;
+  stale?: boolean;
 }
 
 self.onmessage = async (e: MessageEvent<Job>) => {
@@ -48,8 +58,8 @@ self.onmessage = async (e: MessageEvent<Job>) => {
     const data = prepareImpulse(ir);
     // (packed before it's handed over: its arrays go with the message)
     const packed = source.kind === 'space' && engine ? packImpulse(data) : null;
-    postMessage({ key, data }, impulseBuffers(data));
-    if (packed) void keepImpulse(engine, key, packed);
+    const made: ImpulseMade = packed ? { key, data, packed } : { key, data };
+    postMessage(made, packed ? [...impulseBuffers(data), packed] : impulseBuffers(data));
   } catch (err) {
     postMessage({
       key,

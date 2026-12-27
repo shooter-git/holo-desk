@@ -8262,17 +8262,18 @@ html[data-layout="phone-landscape"] .tray {
 .peq-path {
   width: 100%;
 }
-.peq-path .btn {
+/* (over a window's own segments, whose buttons are as wide as their words) */
+.plugin-window .peq-path .btn {
   flex: 1 1 0;
   min-width: 0;
-  height: 18px;
+  min-height: 20px;
   padding: 0;
   font-size: 9.5px;
   letter-spacing: 0.02em;
 }
 @media (pointer: coarse) {
-  .peq-path .btn {
-    height: 30px;
+  .plugin-window .peq-path .btn {
+    min-height: 30px;
     font-size: 12px;
   }
 }
@@ -8499,9 +8500,13 @@ html[data-layout="phone-landscape"] .tray {
   font-size: 10.5px;
 }
 
-/* (lit as any switched-on button is; its small label keeps to the button's own ink) */
-.plugin-window .sidechain-btn.on .sidechain-label {
+/* (its small label keeps to the button's own ink, not the panel's: a light panel's is dark, and the button
+   is too; lit as any switched-on button is, the label a little fainter than what it names) */
+.plugin-window.panel .sidechain-btn .sidechain-label {
   color: inherit;
+}
+
+.plugin-window .sidechain-btn.on .sidechain-label {
   opacity: 0.7;
 }
 
@@ -13860,6 +13865,20 @@ html:not([data-layout="desktop"]) .scan-tools {
   gap: 8px;
 }
 
+/* (its knobs sit close: each one's range tucked under it, clear of the next one's) */
+.passive-knobs .knob-range {
+  right: 2px;
+  bottom: -2px;
+  left: 2px;
+}
+
+/* (Trim's longer numbers out to its sides, off the knob) */
+.passive-filters .knob-range {
+  right: -9px;
+  bottom: -2px;
+  left: -9px;
+}
+
 /* ======== materials: grain, brushed metal, wood and tolex ======== */
 :root {
   --tex-grain: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='3' stitchTiles='stitch'/%3E%3CfeColorMatrix values='1 0 0 0 0 1 0 0 0 0 1 0 0 0 0 0 0 0 0 .075'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
@@ -14312,6 +14331,11 @@ html:not([data-layout="desktop"]) .scan-tools {
 .knob-dial {
   position: relative;
   display: inline-flex;
+}
+
+/* (a stepped knob's names, printed round it, stand clear of its label over them) */
+.pl-layout .panel-rotary .knob-dial:has(.face-name) {
+  margin-top: 8px;
 }
 
 .knob-range {

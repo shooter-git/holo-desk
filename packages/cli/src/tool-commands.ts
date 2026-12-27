@@ -140,7 +140,11 @@ export function terminalWords(text: string, tool: Tool | null, how: Wording | nu
     .replace(/\(ask_permission "stems"\)/g, '(holo stems)')
     .replace(/ask_permission "stems"/g, 'holo stems')
     .replace(/ask_permission \{kind: "install-pack"\}/g, "install it from the studio's Library")
-    .replace(/score_meta \{"pickup": ([\d.]+)\}/g, 'holo score pickup $1');
+    .replace(/score_meta \{"pickup": ([\d.]+)\}/g, 'holo score pickup $1')
+    .replace(
+      /track_set "performance": (true|false)/g,
+      (_, v) => `holo track set --performance ${v === 'true' ? 'on' : 'off'}`,
+    );
   if (fields && tool && how) {
     // (a list of the values a field takes is said as it is: a value may be spelled as a field is)
     const [head, ...values] = out.split(' must be one of ');

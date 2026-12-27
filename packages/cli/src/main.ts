@@ -13,6 +13,7 @@ import {
   articulationListOp,
   BPM_MAX,
   BPM_MIN,
+  keptPoints,
   laneTolerance,
   meterOps,
   meterText,
@@ -45,10 +46,14 @@ import {
   automationModeName,
   automationTargets,
   COMMENT_MAX,
+  canPerform,
+  chosenInstrument,
   DIVISIONS,
+  DYNAMICS,
   FM6_SOUNDS,
   findTrack,
   formatBarBeat,
+  hasDynamics,
   type Instrument,
   isTrackIcon,
   type KitPad,
@@ -64,6 +69,7 @@ import {
   newTrackColor,
   noteName,
   type Op,
+  onPerformance,
   PLUGINS,
   PPQ,
   PRISM_SOUNDS,
@@ -73,6 +79,8 @@ import {
   parseNotation,
   parsePosition,
   parseProject,
+  performanceSwitch,
+  playsDynamics,
   pluginDef,
   type SampleMic,
   SYNTH_MACROS,
@@ -86,6 +94,7 @@ import {
   type Track,
   ticksPerBar,
   tickToSeconds,
+  trackLanes,
   WARMTH_DRIVE_MAX,
   WARMTH_START,
   WARMTH_TONE_MAX,
@@ -309,6 +318,30 @@ function parseInstrument(spec: string, project?: Project): Instrument {
   );
 }
 
+/** `--performance on|off`, where it's given. */
+function performanceFlag(): boolean | undefined {
+  const v = flag('performance');
+  if (v === undefined) return undefined;
+  if (!/^(on|off)$/i.test(v)) throw new Error('--performance is on or off');
+  return v.toLowerCase() === 'on';
+}
+
+/** An instrument as a track takes it: on the Performance player where it starts there, or as `--performance` says. */
+function onPlayer(
+  next: Instrument,
+  current: Instrument | null,
+  packs: PackInstruments[],
+  on: boolean | undefined,
+): Instrument {
+  if (on && !canPerform(next, packs))
+    throw new Error(
+      next.type === 'sampler'
+        ? `${next.pack}/${next.name} has no Performance data in its pack: it plays a note at a time`
+        : "Only a pack's instrument has a Performance player",
+    );
+  return chosenInstrument(next, current, packs, on);
+}
+
 function trackOf(project: Project, ref: string | undefined) {
   if (!ref) {
     throw new Error(`Say which track (--track NAME). Tracks: ${project.tracks.map((t) => t.name).join(', ')}`);
@@ -392,11 +425,14 @@ Writing (positions are bar.beat.sixteenth: 14, 14.3, 14.3.2; notes as "D5:1 B5:2
   holo score write FILE|-|"bar 5 …"   bars of a score from text, as \`holo score show\` prints them
   holo scan list | show SCAN | status   sheet music scanned in the studio, read a system at a time
   holo clear --track T --from 14 --to 18
-  holo track add NAME --instrument synth:"Warm Pad"|pack/name|sample:RECORDING
+  holo track add NAME --instrument synth:"Warm Pad"|pack/name|sample:RECORDING [--performance on|off]
   holo track duplicate T [--empty] [--name "Violins II"]   a copy right under it: the same instrument,
                                       effects, sends and settings, with its parts (--empty: without)
   holo track set T [--volume -6] [--pan -0.3] [--mute on|off] [--solo on|off] [--instrument …] [--arm on|off]
                    [--inactive on|off]   (inactive: kept, but not played, loaded or recorded)
+                   [--performance on|off]   a pack's strings (and what else its pack measured) played as
+                                      phrases, each note into the next, with dynamics; new bowed strings
+                                      start on it (off: a note at a time, and slurs aren't heard)
                    [--comment "Recorded with an SM-57"]   its comments, all of them ("" clears them)
                    [--warmth after|before|off]   where it takes Console Warmth (after its plugins unless set)
   holo synth T [knob=value…]           a synth's own knobs (most built-in synths have six): shown, or set
@@ -433,6 +469,7 @@ Writing (positions are bar.beat.sixteenth: 14, 14.3, 14.3.2; notes as "D5:1 B5:2
   holo automate --track T PARAM 9=-12 13=-3 17=-12 [--smooth]   a lane through those points (bar=value);
                                       --smooth eases between them instead of straight lines
          PARAM: volume (dB) | pan (-1..1) | mute (0/1) | distance (0 near..1 far, on a stage) | send:BUS (dB)
+                | dynamics (0..100 %, how hard a track on the Performance player is played, always eased)
                 | TYPE.PARAM (reverb.mix, eq.b2Gain…)
   holo automate --track T PARAM clear|off|read
   holo automate --track T [PARAM] --mode off|read|touch|latch|write   a lane's mode, or every lane's on T
@@ -693,12 +730,20 @@ async function main(): Promise<void> {
     case 'instruments': {
       console.log(`Built-in: ${SYNTH_PRESETS.map((p) => `synth:"${p}"`).join(', ')}`);
       const packs =
-        await call<{ id: string; name: string; instruments: { name: string; title: string; category: string }[] }[]>(
-          '/api/packs',
-        );
+        await call<
+          {
+            id: string;
+            name: string;
+            instruments: { name: string; title: string; category: string; performance?: string }[];
+          }[]
+        >('/api/packs');
       for (const p of packs) {
         console.log(`\n${p.name} (${p.id})`);
-        for (const i of p.instruments) console.log(`  ${p.id}/${i.name}  ${i.title}  [${i.category}]`);
+        // (Performance: it can be played as phrases, holo track set T --performance on)
+        for (const i of p.instruments)
+          console.log(
+            `  ${p.id}/${i.name}  ${i.title}  [${i.category}]${i.performance === 'sus' ? '  (Performance)' : ''}`,
+          );
       }
       // installed plugin instruments, on the computers an open studio reaches (their HO[LO] Engines)
       const installed = await call<{
@@ -811,11 +856,11 @@ async function main(): Promise<void> {
       }
       if (sub === 'add') {
         const name = words.join(' ') || 'New Track';
-        const instrument = parseInstrument(flag('instrument') ?? 'synth:Soft Keys', project);
+        const given = parseInstrument(flag('instrument') ?? 'synth:Soft Keys', project);
+        const packs = given.type === 'sampler' ? await call<PackInstruments[]>('/api/packs') : [];
+        const instrument = onPlayer(given, null, packs, performanceFlag());
         const hints =
-          instrument.type === 'sampler' || instrument.type === 'performance'
-            ? packLookup(await call<Parameters<typeof packLookup>[0]>('/api/packs'))
-            : undefined;
+          given.type === 'sampler' ? packLookup(packs as unknown as Parameters<typeof packLookup>[0]) : undefined;
         const color = newTrackColor(project.tracks, { kind: 'instrument', instrument, name }, hints);
         const t = newTrack(name, instrument, color);
         const reverb = project.buses[0];
@@ -842,7 +887,18 @@ async function main(): Promise<void> {
         if (flag('solo')) ch.solo = flag('solo') !== 'off';
         if (Object.keys(ch).length) list.push({ op: 'updateChannel', target: t.id, patch: ch });
         const tp: Record<string, unknown> = {};
-        if (flag('instrument') && !plugin) tp.instrument = parseInstrument(flag('instrument') as string, project);
+        const performance = performanceFlag();
+        if (flag('instrument') && !plugin) {
+          const given = parseInstrument(flag('instrument') as string, project);
+          const packs = given.type === 'sampler' ? await call<PackInstruments[]>('/api/packs') : [];
+          tp.instrument = onPlayer(given, t.instrument, packs, performance);
+        } else if (performance !== undefined) {
+          if (performance === onPerformance(t))
+            throw new Error(`${t.name} is ${performance ? 'on' : 'off'} the Performance player already`);
+          const change = performanceSwitch(t, performance, await call<PackInstruments[]>('/api/packs'));
+          if ('reason' in change) throw new Error(change.reason);
+          Object.assign(tp, change.patch);
+        }
         if (flag('arm')) tp.armed = flag('arm') !== 'off';
         if (flag('name')) tp.name = flag('name');
         const icon = flag('icon');
@@ -890,7 +946,7 @@ async function main(): Promise<void> {
         }
         if (!list.length)
           throw new Error(
-            'Nothing to set: --volume, --pan, --mute, --solo, --instrument, --arm, --name, --icon, --color, --inactive, --comment, --warmth',
+            'Nothing to set: --volume, --pan, --mute, --solo, --instrument, --performance, --arm, --name, --icon, --color, --inactive, --comment, --warmth',
           );
         // (switched off, it's disarmed too: the label says what was asked)
         const said = Object.keys({ ...ch, ...tp }).flatMap((k) =>
@@ -898,9 +954,11 @@ async function main(): Promise<void> {
             ? [tp.inactive ? 'made inactive' : 'made active']
             : k === 'comment'
               ? [tp.comment ? 'comments' : 'comments cleared']
-              : (k === 'armed' && !flag('arm')) || k === 'audioInput'
+              : (k === 'armed' && !flag('arm')) || k === 'audioInput' || k === 'articulations'
                 ? []
-                : [k],
+                : k === 'instrument' && !flag('instrument')
+                  ? [`${performance ? 'on' : 'off'} the Performance player`]
+                  : [k],
         );
         await ops(project, list, `${t.name}: ${said.join(', ')}`);
         if (plugin) await pluginTool('set', (tp.name as string | undefined) ?? t.name);
@@ -1142,20 +1200,20 @@ async function main(): Promise<void> {
       const ref = flag('track') ?? flag('bus');
       const target =
         ref === 'master' || flag('master') !== undefined
-          ? { id: 'master', channel: project.master, name: 'Stereo Out' }
+          ? { id: 'master', channel: project.master, name: 'Stereo Out', track: undefined }
           : (() => {
               const bus = project.buses.find((b) => b.name.toLowerCase() === (ref ?? '').toLowerCase() || b.id === ref);
-              if (bus) return { id: bus.id, channel: bus.channel, name: bus.name };
+              if (bus) return { id: bus.id, channel: bus.channel, name: bus.name, track: undefined };
               const t = trackOf(project, ref);
-              return { id: t.id, channel: t.channel, name: t.name };
+              return { id: t.id, channel: t.channel, name: t.name, track: t };
             })();
+      const lanes = target.track ? trackLanes(target.track) : (target.channel.automation ?? []);
       const modeFlag = flag('mode');
       const mode = modeFlag === undefined ? undefined : (modeFlag as AutomationMode);
       if (mode !== undefined && !AUTOMATION_MODES.includes(mode))
         throw new Error(`--mode is ${AUTOMATION_MODES.join(', ')}`);
       // a mode alone, with no PARAM: every lane on it
       if (mode && !words.length) {
-        const lanes = target.channel.automation ?? [];
         if (!lanes.length)
           throw new Error(`${target.name} has no automation lanes yet: a mode goes on its lanes (draw one first)`);
         await ops(
@@ -1182,10 +1240,17 @@ async function main(): Promise<void> {
       } else if (spec === 'distance') {
         if (!target.channel.stage)
           throw new Error(`${target.name} isn't on a stage (the mixer's Stage slot puts it on one)`);
+      } else if (spec === DYNAMICS) {
+        if (!hasDynamics(target.track))
+          throw new Error(
+            `${target.name} has no dynamics to move: it isn't on the Performance player (holo track set ${target.name.includes(' ') ? `"${target.name}"` : target.name} --performance on, where its pack can)`,
+          );
+        if (!playsDynamics(target.track, await call<PackInstruments[]>('/api/packs')))
+          throw new Error(`${target.name}'s instrument doesn't sustain: each note is as hard as its velocity`);
       } else if (!['volume', 'pan', 'mute'].includes(spec)) {
-        throw new Error('PARAM is volume, pan, mute, distance, send:BUS or TYPE.PARAM (e.g. reverb.mix)');
+        throw new Error('PARAM is volume, pan, mute, distance, dynamics, send:BUS or TYPE.PARAM (e.g. reverb.mix)');
       }
-      const lane = target.channel.automation?.find((a) => a.param === param);
+      const lane = lanes.find((a) => a.param === param);
       const first = words[0];
       if (first === 'clear' || first === 'off' || first === 'read' || (mode && !first)) {
         if (mode && !lane) throw new Error(`${target.name} has no ${spec} automation`);
@@ -1205,13 +1270,15 @@ async function main(): Promise<void> {
         );
         return;
       }
-      const given = words.map((w): [number, number] => {
+      const typed = words.map((w): [number, number] => {
         const m = /^([\d.]+|t:\d+)=(-?[\d.]+)$/.exec(w);
         if (!m) throw new Error(`"${w}": points are position=value, e.g. 9=-12 or 9.3=0.5`);
         return [position(project, m[1] as string), Number(m[2])];
       });
-      if (!given.length) throw new Error('Give the points: holo automate --track Strings volume 9=-20 13=-6');
+      if (!typed.length) throw new Error('Give the points: holo automate --track Strings volume 9=-20 13=-6');
       const known = automationTargets(project, target.channel).find((t) => t.param === param);
+      // (percent, said as the agent's tool says it; the others go in as they always have)
+      const given = known?.percent ? keptPoints(known, typed) : typed;
       const pass = has('thin') && known ? thinPoints(given, laneTolerance(target.channel, known)) : given;
       const points = has('replace')
         ? spliceLane(

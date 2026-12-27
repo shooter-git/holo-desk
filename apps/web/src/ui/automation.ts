@@ -8,12 +8,12 @@ import {
   type AutomationTarget,
   automationTargets,
   type Channel,
-  findLane,
   fromUnit,
   type Project,
   pluginDef,
   type Track,
   toUnit,
+  trackLane,
 } from '@holo/session';
 import { isStackRowId } from '../app/track-rows.ts';
 import { dbToFader, faderToDb } from './controls.tsx';
@@ -58,6 +58,7 @@ export function targetOf(project: Project, track: Track, param: string): Automat
 }
 
 export function formatValue(t: AutomationTarget, v: number): string {
+  if (t.percent) return `${Math.round(v * 100)}%`;
   if (t.param === 'mute') return v >= 0.5 ? 'muted' : 'on';
   if (t.param === 'pan') {
     const p = Math.round(v * 64);
@@ -98,7 +99,7 @@ export function drawLanes(
     ctx.fillStyle = 'rgba(9, 11, 14, 0.55)';
     ctx.fillRect(0, g.top - 4, w, trackHeight - 3);
     const t = targetOf(project, track, params[track.id] ?? 'volume');
-    const lane = findLane(track.channel, t.param);
+    const lane = trackLane(track, t.param);
     const points =
       preview && preview.track === track.id && preview.param === t.param ? preview.points : (lane?.points ?? []);
     const y = (v: number) => g.top + (1 - norm(track.channel, t, v)) * g.height;

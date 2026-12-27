@@ -13,12 +13,14 @@ import { automationModeName, automationTargets } from './automation.ts';
 import { shownBuses } from './bus-order.ts';
 import { keyText } from './keysig.ts';
 import { type MiddleC, noteName } from './notation.ts';
+import { trackLanes, withDynamics } from './performance-player.ts';
 import { formatParam, pluginDef } from './plugins.ts';
 import { describeInstrument } from './summary.ts';
 import { meterAt, ticksPerBar, ticksPerBeat, tickToBarBeat } from './time.ts';
 import type {
   AudioClip,
   AudioNote,
+  AutomationLane,
   Channel,
   Finish,
   Instrument,
@@ -65,6 +67,9 @@ interface Strip {
   name: string;
   was: Channel;
   now: Channel;
+  /** Its lanes: a Performance track's dynamics with its channel's. */
+  lanesWas: readonly AutomationLane[];
+  lanesNow: readonly AutomationLane[];
   /** A track's MIDI effects (none on a bus or the master). */
   fxWas: Plugin[];
   fxNow: Plugin[];
@@ -129,12 +134,17 @@ function lengthText(meter: readonly MeterPoint[], start: number, length: number)
   return `${num(length / ticksPerBeat(m))} beats`;
 }
 
-function instrumentText(i: Instrument): string {
-  // describeInstrument knows samplers and synths; the others are named here
-  if (i.type === 'performance') return `${i.pack}/${i.name} (performance)`;
-  if (i.type === 'glass') return i.line ? 'Glass Line' : 'Glass';
-  return describeInstrument(i);
+/** An instrument without its dynamics: those are told as the lane they are. */
+function undrawn(i: Instrument): Instrument {
+  return i.type === 'performance' && i.play?.dyn ? withDynamics(i, []) : i;
 }
+
+/** Whether two instruments are one pack instrument, on the Performance player or off it. */
+const samePack = (a: Instrument, b: Instrument): boolean =>
+  (a.type === 'sampler' || a.type === 'performance') &&
+  (b.type === 'sampler' || b.type === 'performance') &&
+  a.pack === b.pack &&
+  a.name === b.name;
 
 const pluginName = (p: Plugin) => pluginDef(p.type)?.name ?? p.type;
 
@@ -345,7 +355,7 @@ function trackChanges({ a, b, meter }: Context): string[] {
     const o = was.get(t.id);
     if (!o) {
       const what = t.kind === 'audio' ? 'audio track' : 'track';
-      const sound = t.kind === 'audio' ? '' : `: ${instrumentText(t.instrument)}`;
+      const sound = t.kind === 'audio' ? '' : `: ${describeInstrument(t.instrument)}`;
       out.push(`Added ${what} ${t.name}${sound} (${contents(meter, t)})`);
       continue;
     }
@@ -355,11 +365,18 @@ function trackChanges({ a, b, meter }: Context): string[] {
       out.push(`${t.name}: comments ${t.comment?.trim() ? 'edited' : 'cleared'}`);
     if (o.frozen?.file !== t.frozen?.file || o.frozen?.key !== t.frozen?.key)
       out.push(`${t.name}: ${t.frozen ? (o.frozen ? 'frozen again' : 'frozen') : 'unfrozen'}`);
-    if (!equal(o.instrument, t.instrument)) {
-      const [x, y] = [instrumentText(o.instrument), instrumentText(t.instrument)];
+    const switched = o.instrument.type !== t.instrument.type && samePack(o.instrument, t.instrument);
+    if (switched)
+      out.push(
+        `${t.name}: ${t.instrument.type === 'performance' ? 'put on the Performance player' : 'taken off the Performance player'}`,
+      );
+    else if (!equal(undrawn(o.instrument), undrawn(t.instrument))) {
+      const [x, y] = [describeInstrument(o.instrument), describeInstrument(t.instrument)];
       out.push(x === y ? `${t.name}: ${y} sound edited` : `${t.name}: instrument ${x} → ${y}`);
     }
-    if (!equal(o.articulations, t.articulations)) out.push(`${t.name}: articulations changed`);
+    // (switched, its articulations go with it)
+    const arts = (x: Track) => (switched ? x.articulations.map((y) => y.id) : x.articulations);
+    if (!equal(arts(o), arts(t))) out.push(`${t.name}: articulations changed`);
     if (!equal(o.score, t.score)) out.push(`${t.name}: how it's written on the score changed`);
   }
   if (reordered(a.tracks, b.tracks)) out.push('Track order changed');
@@ -404,20 +421,40 @@ function stackChanges(a: Project, b: Project): string[] {
 
 // ---- the mix ----
 
+/** A bus's strip, or the master's. */
+const plain = (name: string, was: Channel, now: Channel): Strip => ({
+  name,
+  was,
+  now,
+  lanesWas: was.automation ?? [],
+  lanesNow: now.automation ?? [],
+  fxWas: [],
+  fxNow: [],
+});
+
 /** The channel strips both versions have, in the mixer's order: tracks, buses, the master. */
 function strips(a: Project, b: Project): Strip[] {
   const out: Strip[] = [];
   const tracks = byId(a.tracks);
   for (const t of b.tracks) {
     const o = tracks.get(t.id);
-    if (o) out.push({ name: t.name, was: o.channel, now: t.channel, fxWas: o.midiFx, fxNow: t.midiFx });
+    if (o)
+      out.push({
+        name: t.name,
+        was: o.channel,
+        now: t.channel,
+        lanesWas: trackLanes(o),
+        lanesNow: trackLanes(t),
+        fxWas: o.midiFx,
+        fxNow: t.midiFx,
+      });
   }
   const buses = byId(a.buses);
   for (const x of shownBuses(b)) {
     const o = buses.get(x.id);
-    if (o) out.push({ name: x.name, was: o.channel, now: x.channel, fxWas: [], fxNow: [] });
+    if (o) out.push(plain(x.name, o.channel, x.channel));
   }
-  out.push({ name: 'Master', was: a.master, now: b.master, fxWas: [], fxNow: [] });
+  out.push(plain('Master', a.master, b.master));
   return out;
 }
 
@@ -530,8 +567,8 @@ function automationChanges(ctx: Context): string[] {
   const { a, b, meter } = ctx;
   const out: string[] = [];
   for (const s of ctx.strips) {
-    const was = s.was.automation ?? [];
-    const now = s.now.automation ?? [];
+    const was = s.lanesWas;
+    const now = s.lanesNow;
     if (was === now || (!was.length && !now.length)) continue;
     const old = new Map(was.map((l) => [l.param, l]));
     const params = new Set(now.map((l) => l.param));

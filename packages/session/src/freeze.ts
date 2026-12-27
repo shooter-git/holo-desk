@@ -19,6 +19,7 @@
  */
 import type { PlaysHosted } from './form.ts';
 import { type HostedPlugin, hostedPlugins, hostedSound } from './hosted.ts';
+import { soundingInstrument } from './performance-player.ts';
 import { sidechainOf } from './plugins.ts';
 import { hexOf, sha256 } from './sha256.ts';
 import type { AudioFile, Plugin, Project, Track, TrackFrozen } from './types.ts';
@@ -66,7 +67,8 @@ function sounding(t: Track): unknown {
             // (its other outputs into buses of their own: each its own render, so which are is in it)
             ...(n.instrument.outputs?.length ? { outputs: n.instrument.outputs.map((o) => o.pair) } : {}),
           }
-        : n.instrument,
+        : // (its dynamics' mode is only how the studio records over them, unless they're off)
+          soundingInstrument(n.instrument),
     // (an articulation's id is what its notes name; its name is only shown)
     articulations: n.articulations.map((a) => ({ id: a.id, instrument: a.instrument })),
     midiFx: n.midiFx.map(plugin),

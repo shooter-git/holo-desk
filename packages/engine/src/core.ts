@@ -31,7 +31,7 @@ import { Monitor } from './monitor.ts';
 import { MORPH_PRESETS, MorphSynth } from './morph.ts';
 import { ORGAN_PRESETS, TonewheelOrgan } from './organ.ts';
 import type { PartPlans } from './parts.ts';
-import { PlanVoice, prepareLengthened, type SampleData } from './performance.ts';
+import { type DynamicsHand, PlanVoice, prepareLengthened, type SampleData } from './performance.ts';
 import { PLUCKED_PRESETS, PluckedSynth } from './plucked.ts';
 import { PRISM_PRESETS, PrismSynth } from './prism.ts';
 import {
@@ -1232,6 +1232,8 @@ class TrackNode extends Strip {
   auditionNext: ClipSpec[] | null = null;
   auditionNextFollows = false;
   part: PartRuntime | null = null;
+  /** The hand on its planned part's dynamics, while they're being recorded ('dynamics'). */
+  readonly dynamicsHand: DynamicsHand = { on: false, value: 0 };
   input: InputSpec | null = null;
   /** How much of the input is heard through the track, 0 to 1: it moves to where monitoring is over MONITOR_FADE_S. */
   monitorGain = 0;
@@ -1727,6 +1729,14 @@ export class EngineCore implements Host {
         }
         break;
       }
+      case 'dynamics': {
+        const hand = this.tracks.get(msg.num)?.dynamicsHand;
+        if (hand) {
+          hand.on = msg.value !== null;
+          if (msg.value !== null) hand.value = msg.value;
+        }
+        break;
+      }
       case 'sequence': {
         const t = this.tracks.get(msg.num);
         if (t) {
@@ -1818,7 +1828,7 @@ export class EngineCore implements Host {
         const t = this.tracks.get(msg.num);
         if (t) {
           const was = t.part;
-          t.part = msg.plans ? this.partRuntime(msg.plans) : null;
+          t.part = msg.plans ? this.partRuntime(msg.plans, t.dynamicsHand) : null;
           if (t.part && this.playsSong(t)) {
             this.prepareLengthened(t.part.plans);
             this.seekPart(t.part, Math.max(0, this.pos), this.playing, was);
@@ -2395,7 +2405,7 @@ export class EngineCore implements Host {
   // ---- the song ----
 
   /** A planned part's voices, made as they're due (a Performance note needs its sample loaded). */
-  private partRuntime(plans: PartPlans): PartRuntime {
+  private partRuntime(plans: PartPlans, hand: DynamicsHand): PartRuntime {
     const sr = this.sr;
     const entries: PartRuntime['entries'] = [];
     if (plans.kind === 'performance') {
@@ -2407,7 +2417,10 @@ export class EngineCore implements Host {
           length: p.length,
           make: () => {
             const data = this.perfData.get(p.key ?? plans.key)?.get(p.row.sample);
-            return data ? new PlanVoice(p, data, sr) : null;
+            if (!data) return null;
+            const voice = new PlanVoice(p, data, sr);
+            voice.hand = hand;
+            return voice;
           },
         });
       }

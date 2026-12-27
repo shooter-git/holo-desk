@@ -10,6 +10,7 @@ import {
   type AutomationTarget,
   automationAt,
   type Channel,
+  DYNAMICS,
   type Project,
   pluginDef,
   secondsToTick,
@@ -31,12 +32,16 @@ export interface Tolerance {
   measure: (v: number) => number;
   within: number;
   stepped: boolean;
+  /** The lane eases between its points (a Performance part's dynamics): how far off the line is goes by that. */
+  smooth?: boolean;
 }
 
 export function laneTolerance(channel: Channel, target: AutomationTarget): Tolerance {
   if (target.stepped) return { measure: (v) => v, within: 0, stepped: true };
   if (target.unit === 'dB' && (target.param === 'volume' || target.param.startsWith('send:')))
     return { measure: (v) => v, within: 0.1, stepped: false };
+  // (1.5% of how hard it's played: under half a decibel. Always eased between its points)
+  if (target.param === DYNAMICS) return { measure: (v) => v, within: 0.015, stepped: false, smooth: true };
   const fx = /^fx:([^:]+):([^:]+)$/.exec(target.param);
   if (fx) {
     const plugin = channel.inserts.find((p) => p.id === fx[1]);
@@ -45,6 +50,31 @@ export function laneTolerance(channel: Channel, target: AutomationTarget): Toler
   }
   const span = target.max - target.min || 1;
   return { measure: (v) => (v - target.min) / span, within: 0.005, stepped: false };
+}
+
+/** A setting's range as it's said and typed: a Performance part's dynamics in percent, the rest as they're kept. */
+export function laneRange(t: AutomationTarget): { min: number; max: number } {
+  return t.percent ? { min: t.min * 100, max: t.max * 100 } : { min: t.min, max: t.max };
+}
+
+/** A lane's value as it's said (`laneRange`), to three places. */
+export const spokenValue = (t: AutomationTarget | undefined, v: number): number =>
+  Math.round(v * (t?.percent ? 100 : 1) * 1000) / 1000;
+
+/**
+ * Points as they're typed, as the lane keeps them. A percentage typed as a fraction ("0.4") would be
+ * next to nothing, so a line of those is refused, with what it takes.
+ */
+export function keptPoints(t: AutomationTarget | undefined, points: readonly [number, number][]): [number, number][] {
+  if (!t) return points.map((p) => [p[0], p[1]]);
+  const { min, max } = laneRange(t);
+  for (const [, v] of points)
+    if (v < min || v > max)
+      throw new Error(`${t.name} goes from ${min} to ${max}${t.percent ? ' (percent)' : ''} (got ${v})`);
+  if (!t.percent) return points.map((p) => [p[0], p[1]]);
+  if (points.some(([, v]) => v > 0) && points.every(([, v]) => v <= 1))
+    throw new Error(`${t.name} is in percent, 0 to 100: write 40 for soft and 90 for hard, not 0.4 and 0.9`);
+  return points.map(([at, v]) => [at, v / 100]);
 }
 
 /**
@@ -78,7 +108,12 @@ export function thinPoints(points: readonly [number, number][], tolerance: Toler
     let far = tolerance.within;
     for (let i = a + 1; i < b; i++) {
       const t = (pts[i] as [number, number])[0];
-      const line = tb === ta ? vb : va + ((vb - va) * (t - ta)) / (tb - ta);
+      const line =
+        tb === ta
+          ? vb
+          : tolerance.smooth
+            ? va + (vb - va) * (0.5 - 0.5 * Math.cos((Math.PI * (t - ta)) / (tb - ta)))
+            : va + ((vb - va) * (t - ta)) / (tb - ta);
       const off = Math.abs((m[i] as number) - tolerance.measure(line));
       if (off > far) {
         far = off;

@@ -11,7 +11,8 @@
  * to where they were, and the whole pass is one undo step.
  *
  * The moves come through the gestures (actions.ts), so the Mixer, the track headers, the plugin
- * windows, HO[LO] Remote and mapped MIDI controls all record the same way.
+ * windows, HO[LO] Remote and mapped MIDI controls all record the same way. A Performance track's
+ * dynamics have no control of their own: the mod wheel is theirs (recordDynamics).
  */
 import { GLIDE_SECONDS, writePass } from '@holo/agent/edits';
 import {
@@ -22,8 +23,11 @@ import {
   automationModeName,
   automationTargets,
   type Channel,
+  DYNAMICS,
   findLane,
+  hasDynamics,
   hostedPlugins,
+  laneChannel,
   laneRecords,
   type Op,
   type Project,
@@ -31,6 +35,8 @@ import {
   secondsToTick,
   type Track,
   tickToSeconds,
+  trackLane,
+  trackLanes,
 } from '@holo/session';
 import { useSyncExternalStore } from 'react';
 import { engine } from '../audio/engine.ts';
@@ -109,7 +115,7 @@ const pendingKey = (p: Project, track: string) => `${p.id}|${track}`;
  * Touch), Read where they all read (or are off), and where it has no lanes the one chosen for it.
  */
 export function trackMode(p: Project, track: Track): TrackMode {
-  const lanes = (track.channel.automation ?? []).filter((l) => l.mode !== 'off');
+  const lanes = trackLanes(track).filter((l) => l.mode !== 'off');
   if (!lanes.length) return pending.get(pendingKey(p, track.id)) ?? 'read';
   for (const m of ['write', 'latch', 'touch'] as const) if (lanes.some((l) => l.mode === m)) return m;
   return 'read';
@@ -117,7 +123,7 @@ export function trackMode(p: Project, track: Track): TrackMode {
 
 /** How a setting of a track records: its lane's mode, or with no lane the track's. */
 export function paramMode(p: Project, track: Track, param: string): AutomationMode {
-  const lane = findLane(track.channel, param);
+  const lane = trackLane(track, param);
   return lane ? lane.mode : trackMode(p, track);
 }
 
@@ -169,7 +175,7 @@ export function setTrackMode(
   const key = pendingKey(p, trackId);
   if (mode === 'read') pending.delete(key);
   else pending.set(key, mode);
-  const lanes = (track.channel.automation ?? []).filter((l) => l.mode !== 'off' && l.mode !== mode);
+  const lanes = trackLanes(track).filter((l) => l.mode !== 'off' && l.mode !== mode);
   if (lanes.length)
     apply(
       lanes.map((l) => ({ op: 'setAutomation', target: trackId, param: l.param, points: l.points, mode })),
@@ -313,6 +319,15 @@ function note(take: Take, tick: number, value: number, now: number, p: Project):
 }
 
 /**
+ * The engine told a hand has a control, or has let it go. The dynamics are the part's, not the strip's:
+ * they're heard where the hand has them from its first value on (`handDynamics`).
+ */
+function hand(track: string, param: string, on: boolean): void {
+  if (param !== DYNAMICS) engine.touch(track, param, on);
+  else if (!on) engine.dynamics(track, null);
+}
+
+/**
  * A take begins: the engine plays the hand over the lane from here, starting where the lane had it
  * (`from`: the setting's value then, as heard).
  */
@@ -329,7 +344,7 @@ function begin(track: Track, param: string, mode: Recording, beforeValue: number
     at: 0,
   };
   takes.set(keyOf(track.id, param), take);
-  engine.touch(track.id, param, true);
+  hand(track.id, param, true);
   return take;
 }
 
@@ -391,9 +406,75 @@ export function recordMoves(prev: Project, next: Project, ops: readonly Op[], sw
   return all;
 }
 
-/** How long an installed plugin's parameter rests before its hand is taken to have let go (ms). */
-const HOSTED_LET_GO_MS = 600;
-const hostedTimers = new Map<string, ReturnType<typeof setTimeout>>();
+/** How long a control that can't say it's been let go rests before its hand is taken to have (ms). */
+const RESTED_MS = 600;
+const restTimers = new Map<string, ReturnType<typeof setTimeout>>();
+
+/**
+ * A move of a control that can't say when it's let go of (an installed plugin's own knob, a mod
+ * wheel), as the song plays, on a track's lane that records: noted as a hand's moves are (`heard`: the
+ * setting with no lane there), and taken to be let go once it rests a moment. A Touch take is written
+ * then (`done`), Latch and Write ones hold to Stop. False where the lane doesn't record.
+ */
+function recordRested(
+  p: Project,
+  track: Track,
+  param: string,
+  value: number,
+  from: { tick: number; now: number; heard: number; name?: () => string },
+  done: (written: Written) => void,
+): boolean {
+  const mode = paramMode(p, track, param);
+  if (!laneRecords(mode)) return false;
+  const { tick, now } = from;
+  const k = keyOf(track.id, param);
+  let take = takes.get(k);
+  if (!take) {
+    const lane = trackLane(track, param);
+    const heard =
+      lane?.points.length && lane.mode !== 'off' ? (automationAt(lane, tick, false) ?? from.heard) : from.heard;
+    take = begin(track, param, mode as Recording, heard);
+    if (from.name) take.name = from.name();
+    note(take, tick, heard, now - REST_MS * 2, p);
+    told();
+  } else take.held = true;
+  note(take, tick, value, now, p);
+  // (its hand let go once it rests a moment: a Touch take is written then)
+  const old = restTimers.get(k);
+  if (old) clearTimeout(old);
+  restTimers.set(
+    k,
+    setTimeout(() => {
+      restTimers.delete(k);
+      const t = takes.get(k);
+      const song = store.get().project;
+      if (!t || !song) return;
+      t.held = false;
+      if (t.mode !== 'touch') return;
+      const stamp = heardNow();
+      if (stamp !== null) note(t, stamp, t.value, performance.now(), song);
+      const written = write(song, [t], GLIDE_SECONDS);
+      told();
+      if (written) done(written);
+    }, RESTED_MS),
+  );
+  return true;
+}
+
+/**
+ * The mod wheel moved (`value` 0 to 1) on a track it plays, as the song plays: where the track is on
+ * the Performance player and its Dynamics lane records, it's the hand on them. Each note is heard at
+ * the wheel's level at once; which recording it plays (soft or hard) follows when the lane is written.
+ */
+export function recordDynamics(trackId: string, value: number, done: (written: Written) => void): void {
+  const p = store.get().project;
+  const track = p?.tracks.find((t) => t.id === trackId);
+  const tick = heardNow();
+  if (!p || !track || tick === null || !hasDynamics(track)) return;
+  const heard = automationTargets(p, track.channel).find((t) => t.param === DYNAMICS)?.value ?? value;
+  const v = Math.round(value * 1000) / 1000;
+  if (recordRested(p, track, DYNAMICS, v, { tick, now: performance.now(), heard }, done)) engine.dynamics(trackId, v);
+}
 
 /**
  * Moves made in an installed plugin's own window ([index, value]…, HO[LO] Engine says them), as the
@@ -419,38 +500,8 @@ export function recordHosted(
     const index = edits[i] as number;
     const value = edits[i + 1] as number;
     const param = at.slot === 'instrument' ? `inst:${index}` : `fx:${key}:${index}`;
-    const mode = paramMode(p, track, param);
-    if (!laneRecords(mode)) continue;
-    const k = keyOf(track.id, param);
-    let take = takes.get(k);
-    if (!take) {
-      const lane = findLane(track.channel, param);
-      const heard = lane?.points.length && lane.mode !== 'off' ? (automationAt(lane, tick, false) ?? value) : value;
-      take = begin(track, param, mode as Recording, heard);
-      take.name = nameOf(index) ?? `Parameter ${index + 1}`;
-      note(take, tick, heard, now - REST_MS * 2, p);
-      told();
-    } else take.held = true;
-    note(take, tick, value, now, p);
-    // (its hand let go once it rests a moment: a Touch take is written then)
-    const old = hostedTimers.get(k);
-    if (old) clearTimeout(old);
-    hostedTimers.set(
-      k,
-      setTimeout(() => {
-        hostedTimers.delete(k);
-        const t = takes.get(k);
-        const song = store.get().project;
-        if (!t || !song) return;
-        t.held = false;
-        if (t.mode !== 'touch') return;
-        const stamp = heardNow();
-        if (stamp !== null) note(t, stamp, t.value, performance.now(), song);
-        const written = write(song, [t], GLIDE_SECONDS);
-        told();
-        if (written) done(written);
-      }, HOSTED_LET_GO_MS),
-    );
+    const name = () => nameOf(index) ?? `Parameter ${index + 1}`;
+    recordRested(p, track, param, value, { tick, now, heard: value, name }, done);
   }
 }
 
@@ -487,7 +538,7 @@ export interface Written {
 function write(p: Project, done: readonly Take[], glide: number): Written | null {
   for (const t of done) {
     takes.delete(keyOf(t.track, t.param));
-    engine.touch(t.track, t.param, false);
+    hand(t.track, t.param, false);
   }
   let project = p;
   // the settings back where they were before the pass
@@ -519,17 +570,19 @@ function write(p: Project, done: readonly Take[], glide: number): Written | null
     if (!track) continue;
     const target = automationTargets(project, track.channel).find((x) => x.param === t.param);
     if (!target) continue;
-    let channel = track.channel;
+    let channel = laneChannel(track);
     let points: [number, number][] | null = null;
     for (const run of t.runs) {
       if (!run.length) continue;
       // (a switch steps; a pass that's one point is a step held to its end)
       points = writePass(project, channel, target as AutomationTarget, run, target.stepped ? 0 : glide);
       const lanes = (channel.automation ?? []).filter((l) => l.param !== t.param);
-      channel = { ...channel, automation: [...lanes, { param: t.param, points, mode: t.mode }] };
+      // (dynamics ease between their points, whatever recorded them)
+      const curve = t.param === DYNAMICS ? { curve: 'smooth' as const } : {};
+      channel = { ...channel, automation: [...lanes, { param: t.param, points, mode: t.mode, ...curve }] };
     }
     if (!points) continue;
-    const lane = findLane(track.channel, t.param);
+    const lane = trackLane(track, t.param);
     ops.push({
       op: 'setAutomation',
       target: t.track,
@@ -568,19 +621,20 @@ export function passStarts(): Op[] {
   for (const track of p.tracks) {
     if (track.inactive) continue;
     const values = new Map<string, number>();
-    for (const lane of track.channel.automation ?? []) {
+    for (const lane of trackLanes(track)) {
       if (lane.mode !== 'write' || !lane.points.length || takes.has(keyOf(track.id, lane.param))) continue;
       const target = automationTargets(p, track.channel).find((t) => t.param === lane.param);
-      const was = settingOf(track.channel, lane.param);
+      const was = lane.param === DYNAMICS ? (target?.value ?? null) : settingOf(track.channel, lane.param);
       if (!target || was === null || lane.param === 'distance') continue;
       const v = automationAt(lane, from, target.stepped) ?? was;
       const take = begin(track, lane.param, 'write', was, true);
       note(take, from, v, stamp - REST_MS * 2, p);
-      values.set(lane.param, v);
+      if (lane.param === DYNAMICS) engine.dynamics(track.id, v);
+      else values.set(lane.param, v);
     }
     sets.push(...setOps(p, track.id, values));
   }
-  if (sets.length) told();
+  if (sets.length || takes.size) told();
   return sets;
 }
 
@@ -608,7 +662,7 @@ export const recordingNow = (): boolean => takes.size > 0;
 
 /** The song changed (another opened): nothing carries over. */
 export function forgetPasses(): void {
-  for (const t of takes.values()) engine.touch(t.track, t.param, false);
+  for (const t of takes.values()) hand(t.track, t.param, false);
   takes.clear();
   told();
 }

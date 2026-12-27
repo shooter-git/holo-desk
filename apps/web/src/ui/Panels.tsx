@@ -1,5 +1,5 @@
 /** The Inspector (the selected region and track, and its channel strip) and the Library (instruments). */
-import { type Instrument, SYNTH_FAMILIES, tickToBarBeat } from '@holo/session';
+import { type Instrument, offersPerformance, onPerformance, SYNTH_FAMILIES, tickToBarBeat } from '@holo/session';
 import { Check, Download, type LucideIcon, Plug, Search, Trash2, Upload } from 'lucide-react';
 import { memo, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import {
@@ -10,6 +10,7 @@ import {
   quantizeSelection,
   secondsBetween,
   setInstrument,
+  setPerformance,
   setTrackActive,
   updateTrack,
 } from '../app/actions.ts';
@@ -210,6 +211,7 @@ export function Inspector({ overlay = false }: { overlay?: boolean }) {
   const trackId = useApp((s) => s.selectedTrack);
   const regionIds = useApp((s) => s.selectedRegions);
   const ports = useApp((s) => s.midiPorts);
+  const packs = useLibrary();
   const track = project?.tracks.find((t) => t.id === trackId);
   const region = project && regionIds.length === 1 ? findRegion(project, regionIds[0] as string) : null;
   return (
@@ -319,6 +321,22 @@ export function Inspector({ overlay = false }: { overlay?: boolean }) {
                     {instrumentLabel(track.instrument)}
                   </button>
                 </div>
+                {offersPerformance(track, packs) && (
+                  <div className="row">
+                    <span>Performance</span>
+                    <label
+                      className="hstack"
+                      title="On, its notes are played as phrases, each running into the next, with a Dynamics lane. Off, one at a time"
+                    >
+                      <input
+                        type="checkbox"
+                        checked={onPerformance(track)}
+                        onChange={(e) => setPerformance(track.id, e.target.checked)}
+                      />{' '}
+                      {onPerformance(track) ? 'on' : 'off'}
+                    </label>
+                  </div>
+                )}
                 <div className="row">
                   <span>MIDI in</span>
                   <select

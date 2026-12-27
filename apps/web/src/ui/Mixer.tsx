@@ -22,6 +22,8 @@ import {
   instrumentKey,
   macroValue,
   type Op,
+  offersPerformance,
+  onPerformance,
   type ParamDef,
   PEQ_BANDS,
   PEQ_PATHS,
@@ -56,6 +58,7 @@ import {
   RotateCcw,
   SlidersHorizontal,
   Snowflake,
+  Spline,
   X,
 } from 'lucide-react';
 import {
@@ -90,6 +93,7 @@ import {
   selectTrack,
   setInstrument,
   setMonitor,
+  setPerformance,
   setReference,
   toggleReference,
   toggleStreamingLevel,
@@ -711,7 +715,7 @@ export const Strip = memo(function Strip({
             onClick={(e) =>
               openMenuAt(
                 e.currentTarget,
-                instrumentMenu((i) => setInstrument(id, i)),
+                instrumentMenu((i, own) => setInstrument(id, i, false, own)),
               )
             }
             onDoubleClick={() => {
@@ -725,6 +729,7 @@ export const Strip = memo(function Strip({
           >
             <span className="grow">{instrumentLabel(track.instrument)}</span>
             <FreezeSlotButton track={track} />
+            {offersPerformance(track, packs) && <PerformanceButton track={track} />}
             {(hasKnobs(track.instrument, packs) || track.instrument.type === 'plugin') && (
               <button
                 type="button"
@@ -2941,6 +2946,34 @@ export function PluginWindow() {
         <ProBar owner={owner.name} family={look.family} />
       </PanelContext.Provider>
     </Floating>
+  );
+}
+
+/**
+ * A track on the Performance player, or off it, from its instrument's slot: shown where the
+ * instrument's pack has what the player needs.
+ */
+function PerformanceButton({ track }: { track: Track }) {
+  const on = onPerformance(track);
+  return (
+    <button
+      type="button"
+      className={`slot-edit perf${on ? ' on' : ''}`}
+      title={
+        on
+          ? 'Performance on: its notes are played as phrases, each running into the next, with a Dynamics lane (press to play them one at a time)'
+          : 'Performance off: each note is played on its own (press to have them played as phrases, with a Dynamics lane)'
+      }
+      aria-label={`${track.name}: Performance player`}
+      aria-pressed={on}
+      onClick={(e) => {
+        e.stopPropagation();
+        setPerformance(track.id, !on);
+      }}
+      onDoubleClick={(e) => e.stopPropagation()}
+    >
+      <Spline size={12} />
+    </button>
   );
 }
 

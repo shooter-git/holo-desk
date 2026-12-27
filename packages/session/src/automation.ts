@@ -3,6 +3,7 @@
  * its points. The engine, the screen, the command line and the AI share these helpers, so a lane
  * means the same thing everywhere.
  */
+import { DYNAMICS, hasDynamics, playedDynamics } from './performance-player.ts';
 import { pluginDef } from './plugins.ts';
 import type { AutomationLane, AutomationMode, Channel, Project } from './types.ts';
 
@@ -16,6 +17,8 @@ export interface AutomationTarget {
   stepped: boolean;
   /** The value the setting has without automation. */
   value: number;
+  /** Kept as 0 to 1 and said as 0 to 100% (a Performance part's dynamics). */
+  percent?: boolean;
 }
 
 /** Every setting of a channel that can be automated, with its range. */
@@ -47,8 +50,20 @@ export function automationTargets(project: Project, channel: Channel): Automatio
       value: s.level,
     });
   }
-  // an installed plugin playing the track: the parameters it has lanes named for (inst:<its place>)
   const owner = project.tracks.find((t) => t.channel === channel);
+  // how hard a Performance part is played, by its player (without a lane, each note as hard as its velocity)
+  if (owner && hasDynamics(owner))
+    out.push({
+      param: DYNAMICS,
+      name: 'Dynamics',
+      min: 0,
+      max: 1,
+      unit: '%',
+      stepped: false,
+      value: playedDynamics(owner),
+      percent: true,
+    });
+  // an installed plugin playing the track: the parameters it has lanes named for (inst:<its place>)
   if (owner?.instrument.type === 'plugin')
     for (const [index, name] of Object.entries(owner.instrument.params ?? {}))
       out.push({
@@ -136,6 +151,7 @@ export function automationBefore(
   return t === tick ? v : automationAt(lane, tick);
 }
 
+/** A channel's own lane for a setting (a track's, its dynamics too: `trackLane`). */
 export function findLane(channel: Channel, param: string): AutomationLane | undefined {
   return channel.automation?.find((a) => a.param === param);
 }

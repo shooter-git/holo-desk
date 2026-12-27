@@ -9,6 +9,7 @@ import { frozenState } from './freeze.ts';
 import { keyText } from './keysig.ts';
 import { midiMessageWords, midiTargetWords } from './midi-map.ts';
 import { type MiddleC, noteName } from './notation.ts';
+import { trackLanes } from './performance-player.ts';
 import { pluginDef } from './plugins.ts';
 import { SAMPLE_MODES, sampleValue } from './sample.ts';
 import { formatBarBeat, meterAt, ticksPerBeat, tickToBarBeat, tickToSeconds } from './time.ts';
@@ -16,12 +17,15 @@ import type { AudioNotes, Channel, Instrument, Note, Project, Track } from './ty
 import { projectEnd } from './validate.ts';
 import { warmthPlace, warmthText } from './warmth.ts';
 
+/** An instrument in words, for a list of tracks. `project`: the song, where another track's plugin plays it. */
 export function describeInstrument(i: Instrument, project?: Project): string {
   if (i.type === 'sampler') {
     // a kit's knobs where they've been turned (holo kit shows them all)
     const knobs = Object.entries(i.params ?? {}).map(([k, v]) => `${k}=${Math.round(v * 100) / 100}`);
     return knobs.length ? `${i.pack}/${i.name} (${knobs.join(' ')})` : `${i.pack}/${i.name}`;
   }
+  if (i.type === 'performance') return `${i.pack}/${i.name} (on the Performance player)`;
+  if (i.type === 'glass') return i.line ? 'Glass Line' : 'Glass';
   if (i.type === 'synth') return `synth "${i.preset}"`;
   if (i.type === 'sample')
     return `sample:${i.file} (${SAMPLE_MODES[sampleValue(i, 'mode')] ?? 'Classic'}${i.slices?.length ? `, ${i.slices.length + 1} slices` : ''})`;
@@ -180,9 +184,9 @@ export function describeProject(project: Project): string {
         `     stage: distance ${Math.round(st.distance * 100)}%; near (${seat(st.near)}); far (${seat(st.far)})`,
       );
     }
-    if (t.channel.automation?.length) {
+    if (trackLanes(t).length) {
       const targets = automationTargets(project, t.channel);
-      const lanes = t.channel.automation.map(
+      const lanes = trackLanes(t).map(
         (a) =>
           `${targets.find((x) => x.param === a.param)?.name ?? a.param} (${a.points.length} points${a.curve === 'smooth' ? ', smooth' : ''}${a.mode === 'read' ? '' : `, ${a.mode}`})`,
       );

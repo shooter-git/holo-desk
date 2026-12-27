@@ -432,6 +432,17 @@ function region(v: unknown, where: string): Region {
   return r;
 }
 
+/** A sampled instrument's knobs (a microphone's level, tune, decay): only numbers, and only when there are some. */
+function samplerParams(v: unknown): Record<string, number> | undefined {
+  if (!isObj(v)) return undefined;
+  const params = Object.fromEntries(
+    Object.entries(v)
+      .filter(([, x]) => typeof x === 'number' && Number.isFinite(x))
+      .map(([k, x]) => [k, x as number]),
+  );
+  return Object.keys(params).length ? params : undefined;
+}
+
 function instrument(v: unknown, where: string): Track['instrument'] {
   if (!isObj(v)) return { type: 'none' };
   if (v.type === 'sampler') {
@@ -440,15 +451,10 @@ function instrument(v: unknown, where: string): Track['instrument'] {
       pack: str(v.pack, `${where}.pack`),
       name: str(v.name, `${where}.name`),
     };
-    // its knobs (a microphone's level, tune, decay): only numbers, and only when there are some
-    if (isObj(v.params)) {
-      const params = Object.fromEntries(
-        Object.entries(v.params)
-          .filter(([, x]) => typeof x === 'number' && Number.isFinite(x))
-          .map(([k, x]) => [k, x as number]),
-      );
-      if (Object.keys(params).length) out.params = params;
-    }
+    const params = samplerParams(v.params);
+    if (params) out.params = params;
+    // (what the Performance player had, kept while the track is off it)
+    if (isObj(v.play)) out.play = performancePlay(v.play, `${where}.play`);
     return out;
   }
   if (v.type === 'synth') {
@@ -463,6 +469,8 @@ function instrument(v: unknown, where: string): Track['instrument'] {
       name: str(v.name, `${where}.name`),
     };
     if (isObj(v.play)) out.play = performancePlay(v.play, `${where}.play`);
+    const params = samplerParams(v.params);
+    if (params) out.params = params;
     return out;
   }
   if (v.type === 'sample') {
@@ -525,6 +533,8 @@ function performancePlay(v: Record<string, unknown>, where: string): Performance
       if (!Array.isArray(pt) || pt.length !== 2) throw new SessionError(`${where}.dyn points are [tick, value]`);
       return [num(pt[0], 'dyn tick'), num(pt[1], 'dyn value')];
     });
+  if (v.dynMode === 'off' || v.dynMode === 'touch' || v.dynMode === 'latch' || v.dynMode === 'write')
+    out.dynMode = v.dynMode;
   return out;
 }
 

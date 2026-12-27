@@ -9,7 +9,15 @@ import { type Note, newPlugin, newProject, newRegion, newTrack, PPQ, type Projec
 import { describe, expect, it } from 'vitest';
 import { compileTempo } from '../src/compile.ts';
 import { createMidiEffect, EventList, type MidiHost } from '../src/midifx.ts';
-import { type PerformanceManifest, partArticulations, partInstruments, partSamples, planTrack } from '../src/parts.ts';
+import {
+  type PerformanceManifest,
+  partArticulations,
+  partInstruments,
+  partNotes,
+  partSamples,
+  planTrack,
+} from '../src/parts.ts';
+import { planPart } from '../src/performance.ts';
 import { EV_ON } from '../src/protocol.ts';
 import { type InstrumentManifest, type RenderSource, renderSession, type ZoneManifest } from '../src/render.ts';
 import { encodeWav } from '../src/wav.ts';
@@ -372,5 +380,41 @@ describe("the Arpeggiator's random mode", () => {
     state.playing = true;
     state.beat = 0;
     expect(run(arp, state, 800, false)).toEqual(first);
+  });
+});
+
+describe('a part’s dynamics as a lane', () => {
+  const dyn: [number, number][] = [
+    [0, 0.2],
+    [8 * q, 0.9],
+    [15 * q, 0.4],
+  ];
+  const withPlay = (play: object) =>
+    song((_, strings) => {
+      strings.instrument = { type: 'performance', pack: 'test', name: 'strings', play: { seed: 3, ...play } };
+    }).tracks[1] as Track;
+  const segments = [{ frame: 0, tick: 0, framesPerTick: (FILE_SR * 60) / 100 / PPQ }];
+  const plan = (t: Track) => planTrack(t, {}, segments, FILE_SR, perfData('strings', 'sus'));
+
+  it('plays a song that has a curve note for note as the part’s own plan of it does', () => {
+    const t = withPlay({ dyn });
+    const plans = plan(t);
+    if (plans?.kind !== 'performance') throw new Error('no plan');
+    // (what the player is handed: the curve in seconds, as it always was)
+    const sec = (tick: number) => ((tick / PPQ) * 60) / 100;
+    const direct = planPart(
+      { ...perfData('strings', 'sus'), name: 'strings' },
+      partNotes(t, segments, FILE_SR),
+      { seed: 3, dyn: { t: dyn.map(([x]) => sec(x)), v: dyn.map(([, v]) => v) } },
+      FILE_SR,
+    );
+    expect(plans.notes).toEqual(direct);
+  });
+
+  it('plays the same however the lane records, and by velocity alone when it’s off', () => {
+    const read = plan(withPlay({ dyn }));
+    for (const dynMode of ['touch', 'latch', 'write']) expect(plan(withPlay({ dyn, dynMode }))).toEqual(read);
+    expect(plan(withPlay({ dyn, dynMode: 'off' }))).toEqual(plan(withPlay({})));
+    expect(plan(withPlay({ dyn, dynMode: 'off' }))).not.toEqual(read);
   });
 });

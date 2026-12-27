@@ -824,9 +824,27 @@ export type SampleData = [Float32Array, Float32Array];
  * worked out once here (the same expressions as the game's, on the same inputs); gain() leaves
  * each sample's in `g`, since a call that returns a double boxes it unless inlined.
  */
+/**
+ * A hand on a part's dynamics (the mod wheel, recording them as the song plays): while it's `on`, its
+ * voices play at `value` (0 to 1) in place of their curve, or of their velocity where there is none.
+ * One a track, shared by its voices.
+ */
+export interface DynamicsHand {
+  on: boolean;
+  value: number;
+}
+/** How long a voice takes to follow the hand (s): a wheel comes in 128 steps, and none is heard. */
+const HAND_S = 0.03;
+
 export class PlanVoice {
   readonly plan: NotePlan;
   done = false;
+  /** The hand on its part's dynamics, if its track has one (it may not be on). */
+  hand: DynamicsHand | null = null;
+  /** It's following a hand, or on its way back from one, and where it has got to. */
+  private handed = false;
+  private handAt = 0;
+  private readonly handStep: number;
   private readonly srcL: Float32Array;
   private readonly srcR: Float32Array;
   private readonly kernel: Float64Array | null;
@@ -899,6 +917,7 @@ export class PlanVoice {
     this.legatoDen = s ? Math.max(1, s.legatoK - 1) : 1;
     this.startDen = s ? Math.max(1, s.startK - 1) : 1;
     this.relTau = s ? Math.max(s.rel / 3, 1e-3) : 1;
+    this.handStep = 1 - Math.exp(-1 / (HAND_S * sr));
   }
 
   /** One interpolated frame of the source at the current read position. */
@@ -1005,7 +1024,8 @@ export class PlanVoice {
     }
     const s = p.sus;
     let dynGain: number;
-    if (s.dynConst !== null) dynGain = this.dynGainConst;
+    if (s.dynConst !== null)
+      dynGain = this.handed || this.hand?.on ? this.handGain(s.dynConst - s.dynOffset) : this.dynGainConst;
     else {
       // the part's curve at this sample (curveAt, in line), held past the note's length
       const c = s.dyn as PerfCurve;
@@ -1032,9 +1052,12 @@ export class PlanVoice {
         u = 0.5 - 0.5 * Math.cos(Math.PI * u);
         v = (vs[idx] as number) + ((vs[idx + 1] as number) - (vs[idx] as number)) * u;
       }
-      let d = v + s.dynOffset;
-      d = d < 0 ? 0 : d > 1 ? 1 : d;
-      dynGain = 10 ** ((-20 * (1 - d) ** 1.25) / 20);
+      if (this.handed || this.hand?.on) dynGain = this.handGain(v);
+      else {
+        let d = v + s.dynOffset;
+        d = d < 0 ? 0 : d > 1 ? 1 : d;
+        dynGain = 10 ** ((-20 * (1 - d) ** 1.25) / 20);
+      }
     }
     let env = 1;
     if (s.shape) {
@@ -1064,6 +1087,25 @@ export class PlanVoice {
       env *= Math.exp(-t / this.relTau) * Math.cos(c * HALF_PI);
     }
     this.g = p.gain * Math.fround(dynGain * env);
+  }
+
+  /**
+   * The dynamics' gain with a hand on them: from where the part has them (`v`) to the hand's, and back
+   * once it lets go.
+   */
+  private handGain(v: number): number {
+    const on = this.hand?.on === true;
+    if (!this.handed) {
+      this.handed = true;
+      // (a note that begins under the hand begins where the hand is)
+      this.handAt = on && this.i === 0 ? (this.hand as DynamicsHand).value : v;
+    }
+    const to = on ? (this.hand as DynamicsHand).value : v;
+    this.handAt += (to - this.handAt) * this.handStep;
+    if (!on && Math.abs(to - this.handAt) < 1e-4) this.handed = false;
+    let d = this.handAt + (this.plan.sus as NonNullable<NotePlan['sus']>).dynOffset;
+    d = d < 0 ? 0 : d > 1 ? 1 : d;
+    return 10 ** ((-20 * (1 - d) ** 1.25) / 20);
   }
 
   /** On by `count` samples without sounding them (the read position and a glide move on as they would). */

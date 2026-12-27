@@ -381,6 +381,13 @@ export type ToWorklet =
    * an engine that takes it (one from before lets it go by).
    */
   | { type: 'touch'; num: number; param: string; on: boolean }
+  /**
+   * A hand on a Performance part's dynamics (the mod wheel, recording its Dynamics lane as the song
+   * plays): its voices are heard at `value` (0 to 1) in place of the curve they were planned with, until
+   * `null` lets it go. Which recording each note plays was chosen when the part was planned: that
+   * follows once the lane is written. Only sent to an engine that takes it, as `touch`.
+   */
+  | { type: 'dynamics'; num: number; value: number | null }
   | { type: 'sequence'; num: number; events: Float64Array }
   /** `meters`: where each meter starts (older engines click the first meter's beat throughout). */
   | { type: 'tempo'; segments: TempoSegment[]; ppq: number; beatTicks: number; barTicks: number; meters?: MeterSpan[] }

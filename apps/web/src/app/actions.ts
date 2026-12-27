@@ -37,6 +37,7 @@ import {
   barLineBefore,
   barToTick,
   type ChannelPatch,
+  chosenInstrument,
   DIVISIONS,
   groupsFirst,
   type Instrument,
@@ -57,7 +58,9 @@ import {
   PPQ,
   type Project,
   parseProject,
+  performanceSwitch,
   performed,
+  playsDynamics,
   pluginDef,
   projectEnd,
   quantize,
@@ -102,14 +105,16 @@ import {
   letGo as letGoTakes,
   passEnds,
   passStarts,
+  recordDynamics,
   recordHosted,
   recordingNow,
   recordMoves,
+  type Written,
 } from './auto-record.ts';
 import { prepareBounce, renderedHere, warningsLine } from './bounce-renders.ts';
 import { bounceShelf, holdFile, letFileGo, type SaveWay, saveFile, thisSaveWay } from './bounce-save.ts';
 // (live.ts imports this module too: neither uses the other while loading, so the cycle is harmless)
-import { type CapturePlan, captured, planCapture, playsLive, takeRegions } from './capture.ts';
+import { type CapturePlan, captured, heardBy, planCapture, playsLive, takeRegions } from './capture.ts';
 import { comparePlan, type Pass } from './compare.ts';
 import { keepTakesSafe, type SongState, songOpened, songSettled, startDeviceAudio, tend } from './device-audio.ts';
 import { openingSong, songChanged, weighingSong } from './heavy-songs.ts';
@@ -1885,20 +1890,39 @@ export function findCompanion(): void {
       key,
       edits,
       (index) => hosted.status(key)?.params?.find((x) => x.index === index)?.name ?? null,
-      (pass) => {
-        const s = store.get();
-        if (gesture) gesture.before = pass.project;
-        store.set({
-          project: pass.project,
-          ...history.push(s, { project: pass.before, label: pass.label, at: Date.now() }),
-          saveState: 'dirty',
-        });
-        changed(pass.project);
-        userStep(pass.label);
-      },
+      passWritten,
     );
   void companion.find(!store.get().shareDevice);
 }
+
+/** A pass written on its own (a control that rested, not a gesture's end): one undo step. */
+function passWritten(pass: Written): void {
+  const s = store.get();
+  if (gesture) gesture.before = pass.project;
+  store.set({
+    project: pass.project,
+    ...history.push(s, { project: pass.before, label: pass.label, at: Date.now() }),
+    saveState: 'dirty',
+  });
+  changed(pass.project);
+  userStep(pass.label);
+}
+
+// The mod wheel, as the song plays, is the hand on a Performance track's dynamics: on the tracks it
+// plays (the armed ones, else the selected one), where their Dynamics lane records
+midi.onEvent((e) => {
+  if ((e.status & 0xf0) !== 0xb0 || e.d1 !== 1 || !store.get().playing) return;
+  if (midi.ports.find((x) => x.name === e.port)?.source === 'ai') return;
+  const s = store.get();
+  for (const id of heardBy(s.project, s.selectedTrack, e.port, (e.status & 0x0f) + 1))
+    if (
+      playsDynamics(
+        s.project?.tracks.find((t) => t.id === id),
+        library.packs,
+      )
+    )
+      recordDynamics(id, e.d2 / 127, passWritten);
+});
 
 async function switchEngine(remote: boolean): Promise<void> {
   if (!remote && !engine.ctx) {
@@ -2866,10 +2890,12 @@ export function selectTrackBeside(up: boolean): void {
   if (next) selectTrack(next.id);
 }
 
-export function addTrack(instrument: Instrument, name?: string): string | null {
+export function addTrack(given: Instrument, name?: string): string | null {
   const s = store.get();
   const p = s.project;
   if (!p) return null;
+  // (bowed strings start on the Performance player)
+  const instrument = chosenInstrument(given, null, library.packs);
   const called = name ?? defaultName(instrument);
   const color = newTrackColor(p.tracks, { kind: 'instrument', instrument, name: called }, libraryLookup());
   const track = newTrack(called, instrument, color);
@@ -3107,14 +3133,31 @@ export function deleteTrack(id: string): void {
   selectTrack(next?.id ?? null);
 }
 
-export function setInstrument(trackId: string, instrument: Instrument, rename = false): void {
+/**
+ * A track's instrument chosen (the Library, its slot's menu). On the Performance player where the track
+ * was on it, or as a new track of it starts; `asIs`: a sound of the user's own, as they saved it.
+ */
+export function setInstrument(trackId: string, given: Instrument, rename = false, asIs = false): void {
   const p = store.get().project;
   const t = p?.tracks.find((x) => x.id === trackId);
   if (!t) return;
+  const instrument = asIs ? given : chosenInstrument(given, t.instrument, library.packs);
   const patch: TrackPatch = { instrument };
   if (rename) patch.name = defaultName(instrument);
   apply([{ op: 'updateTrack', track: trackId, patch }], 'Instrument');
   void warnNoteEffects(trackId, instrument);
+}
+
+/** A track put on the Performance player, or off it: one undo step, or why it can't be. */
+export function setPerformance(trackId: string, on: boolean): void {
+  const t = store.get().project?.tracks.find((x) => x.id === trackId);
+  if (!t) return;
+  const change = performanceSwitch(t, on, library.packs);
+  if ('reason' in change) {
+    toast(change.reason, 'info', 8000);
+    return;
+  }
+  apply([{ op: 'updateTrack', track: trackId, patch: change.patch }], on ? 'Performance On' : 'Performance Off');
 }
 
 /**

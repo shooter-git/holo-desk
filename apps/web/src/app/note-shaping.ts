@@ -152,6 +152,9 @@ export function runShape(shape: NoteShape, given?: Record<string, number>): void
 }
 
 export const legatoShapes = (): NoteShape[] => MIDI_NOTE_EDITS.filter((s) => s.group === 'legato');
+/** Why a legato shape won't be heard on a track, for its menu (nothing where it will be): only the Performance player slurs. */
+export const unheardSlur = (shape: NoteShape, track: Track | null | undefined): string | undefined =>
+  shape.id === 'slur' && track && !slurringKinds(track).size ? 'needs Performance' : undefined;
 export const shapeTools = (): NoteShape[] => MIDI_NOTE_EDITS.filter((s) => s.group === 'shape');
 
 /**

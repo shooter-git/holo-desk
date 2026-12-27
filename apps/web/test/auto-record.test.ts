@@ -3,13 +3,14 @@
  * the control is held and glides back, Latch holds to Stop, Write replaces Play to Stop, Read and Off
  * don't write, and each pass is one undo step. HO[LO] Engine is told when a hand has a control.
  */
-import { automationAt, newPlugin, newProject, PPQ, type Project } from '@holo/session';
+import { automationAt, DYNAMICS, newPlugin, newProject, PPQ, type Project, type Track, trackLane } from '@holo/session';
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type * as ActionsModule from '../src/app/actions.ts';
 import type * as RecordModule from '../src/app/auto-record.ts';
 import type * as RemoteModule from '../src/app/remote-channel.ts';
 import type * as StoreModule from '../src/app/store.ts';
 import type * as EngineModule from '../src/audio/engine.ts';
+import type * as MidiModule from '../src/audio/midi.ts';
 
 class Storage {
   items = new Map<string, string>();
@@ -28,6 +29,7 @@ let S: typeof StoreModule;
 let A: typeof ActionsModule;
 let R: typeof RecordModule;
 let E: typeof EngineModule;
+let M: typeof MidiModule;
 let RC: typeof RemoteModule;
 
 /** The song position heard and the time now, as the test moves them (120 bpm: 1920 ticks a second). */
@@ -37,6 +39,7 @@ const at = (seconds: number) => {
   clock.ms = seconds * 1000;
 };
 const touches: { id: string; param: string; on: boolean }[] = [];
+const hands: { id: string; value: number | null }[] = [];
 
 beforeAll(async () => {
   vi.stubGlobal('localStorage', new Storage());
@@ -57,12 +60,16 @@ beforeAll(async () => {
   A = await import('../src/app/actions.ts');
   R = await import('../src/app/auto-record.ts');
   E = await import('../src/audio/engine.ts');
+  M = await import('../src/audio/midi.ts');
   RC = await import('../src/app/remote-channel.ts');
   vi.spyOn(performance, 'now').mockImplementation(() => clock.ms);
   vi.spyOn(E.engine, 'heardTick').mockImplementation(() => (S.store.get().playing ? clock.tick : null));
   vi.spyOn(E.engine, 'positionTick').mockImplementation(() => clock.tick);
   vi.spyOn(E.engine, 'touch').mockImplementation((id, param, on) => {
     touches.push({ id, param, on });
+  });
+  vi.spyOn(E.engine, 'dynamics').mockImplementation((id, value) => {
+    hands.push({ id, value });
   });
   // (no audio here: the transport only says where it is)
   vi.spyOn(E.engine, 'play').mockImplementation(() => {});
@@ -96,6 +103,7 @@ beforeEach(() => {
   ];
   vocal = t.id;
   touches.length = 0;
+  hands.length = 0;
   at(0);
   S.store.set({ project: song, undo: [], redo: [], toasts: [], playing: false, recording: false });
 });
@@ -408,5 +416,109 @@ describe('moves in an installed plugin’s own window', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+describe('the mod wheel on a Performance track', () => {
+  /** The song's first track as a string part on the Performance player, its Dynamics lane in a mode. */
+  function strings(mode?: 'touch' | 'latch' | 'write', dyn?: [number, number][]): void {
+    const t = song.tracks[0] as Track;
+    const play = dyn ? { dyn, ...(mode ? { dynMode: mode } : {}) } : {};
+    S.store.set({
+      project: {
+        ...song,
+        tracks: [{ ...t, instrument: { type: 'performance', pack: 'orch', name: 'violins', play } }],
+      },
+      selectedTrack: t.id,
+    });
+    if (mode && !dyn) R.setTrackMode(t.id, mode, A.apply);
+    hands.length = 0;
+  }
+  const dynamics = () => trackLane(S.store.get().project?.tracks[0] as Track, DYNAMICS);
+  const value = (seconds: number) => automationAt(dynamics() ?? { points: [] }, seconds * PPQ * 2);
+  const wheel = (seconds: number, v: number) => {
+    at(seconds);
+    M.midi.receive('Keyboard', [0xb0, 1, v], seconds * 1000);
+  };
+  const flat: [number, number][] = [
+    [0, 0.2],
+    [BAR * 4, 0.2],
+  ];
+
+  it('records its dynamics in Touch, heard as it’s ridden, and gives them back once it rests', () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      strings('touch', flat);
+      const steps = S.store.get().undo.length;
+      play(0);
+      for (let i = 0; i <= 10; i++) wheel(1 + i * 0.1, 40 + i * 8);
+      expect(hands.at(-1)).toEqual({ id: vocal, value: 0.945 });
+      expect(R.isRecording(vocal, DYNAMICS)).toBe(true);
+      at(2.6);
+      vi.advanceTimersByTime(700);
+      expect(hands.at(-1)).toEqual({ id: vocal, value: null });
+      expect(value(0.5)).toBeCloseTo(0.2);
+      expect(value(1.5)).toBeCloseTo(80 / 127, 1);
+      expect(value(2.5)).toBeCloseTo(120 / 127, 2);
+      expect(value(3)).toBeCloseTo(0.2);
+      expect(dynamics()?.mode).toBe('touch');
+      expect(S.store.get().undo.length).toBe(steps + 1);
+      expect(S.store.get().undo.at(-1)?.label).toBe('Record automation: Vocal dynamics');
+      // (kept with the instrument, never a lane of the channel's)
+      expect(channel()?.automation?.map((l) => l.param)).toEqual(['volume']);
+      A.stop();
+      A.undo();
+      expect(dynamics()?.points).toEqual(flat);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('holds to Stop in Latch, and makes the lane where there was none', () => {
+    strings('latch');
+    play(0);
+    wheel(1, 100);
+    wheel(1.2, 110);
+    at(4);
+    A.stop();
+    expect(value(3.9)).toBeCloseTo(110 / 127, 2);
+    expect(dynamics()?.mode).toBe('latch');
+  });
+
+  it('replaces them from Play to Stop in Write, moved or not', () => {
+    strings('write', [
+      [0, 0.2],
+      [BAR * 2, 0.8],
+      [BAR * 4, 0.1],
+    ]);
+    play(0);
+    expect(hands).toEqual([{ id: vocal, value: 0.2 }]);
+    at(3);
+    A.stop();
+    expect(value(2.9)).toBeCloseTo(0.2);
+    expect(value(8)).toBeCloseTo(0.1);
+    expect(hands.at(-1)).toEqual({ id: vocal, value: null });
+  });
+
+  it('leaves them alone in Read, while the song is stopped, off the player, and on another control', () => {
+    strings(undefined, flat);
+    play(0);
+    wheel(1, 100);
+    A.stop();
+    strings('touch', flat);
+    wheel(1, 100);
+    play(0);
+    at(1);
+    M.midi.receive('Keyboard', [0xb0, 11, 100], 1000);
+    A.stop();
+    expect(dynamics()?.points).toEqual(flat);
+    const t = song.tracks[0] as Track;
+    S.store.set({ project: song, selectedTrack: t.id });
+    R.setTrackMode(t.id, 'touch', A.apply);
+    play(0);
+    wheel(1, 100);
+    A.stop();
+    expect(S.store.get().project?.tracks[0]?.instrument).toEqual(t.instrument);
+    expect(hands).toEqual([]);
   });
 });

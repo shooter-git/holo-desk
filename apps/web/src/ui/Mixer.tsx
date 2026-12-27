@@ -14,7 +14,6 @@ import {
   type Bus,
   bpmAt,
   type Channel,
-  canPerform,
   DRUM_PIECES,
   DRUM_PRESETS,
   FM6_SOUNDS,
@@ -23,6 +22,7 @@ import {
   instrumentKey,
   macroValue,
   type Op,
+  offersPerformance,
   onPerformance,
   type ParamDef,
   PEQ_BANDS,
@@ -729,7 +729,7 @@ export const Strip = memo(function Strip({
           >
             <span className="grow">{instrumentLabel(track.instrument)}</span>
             <FreezeSlotButton track={track} />
-            {canPerform(track.instrument, packs) && <PerformanceButton track={track} />}
+            {offersPerformance(track, packs) && <PerformanceButton track={track} />}
             {(hasKnobs(track.instrument, packs) || track.instrument.type === 'plugin') && (
               <button
                 type="button"

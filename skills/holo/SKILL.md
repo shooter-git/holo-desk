@@ -46,7 +46,7 @@ A string section (or any instrument whose pack has `_pizz`, `_spic`, `_trem`, `_
 offered those articulations: `holo articulations --track Violins` lists them and which notes are on each;
 `holo articulations pizz --track Violins --bars 9-12` puts notes on one (`arco`: back on the instrument
 itself). A track only lists (and loads) the articulations its notes are on. `holo shape slur --track
-Violins --bars 9-12` slurs a phrase (a Performance part hands each note over legato); `holo shape
+Violins --bars 9-12` slurs a phrase (heard on the Performance player, which hands each note over legato); `holo shape
 separate …` gives each note a bow of its own. The other note tools work the same way: `length-to-next`,
 `staccato`, `set-length` (`--amount` ticks), `humanize-timing` (`--amount` ms, `--seed`),
 `humanize-velocity`, `strum-up`/`strum-down` (ms), `flam`, `swell`/`fade` (`--amount` % softer),
@@ -59,6 +59,8 @@ holo clear --track Strings --from 9 --to 13
 holo track add "Counter-melody" --instrument vsco2/oboe
 holo track set Strings --volume -4 --pan -0.3 --instrument synth:"Warm Pad"
 holo track set "Old Pad" --inactive on                          # switched off: kept, not played or loaded (frees CPU and memory)
+holo track set Strings --performance on                          # the Performance player: notes joined into phrases (new bowed strings start on it)
+holo automate --track Strings dynamics 9=20 13=85 17=30          # how hard it's played, in percent, on the Performance player (swells go here, not in volume)
 holo track set Strings --icon strings --color 4fb286            # its icon in the list (--icon auto: its instrument's) and colour
 holo track set Vocals --comment "Recorded with an SM-57"        # its comments, all of them ("" clears them)
 holo track add Bass --instrument synth:"Fat Mono"                # a Moog-style mono: legato glides
@@ -342,6 +344,11 @@ shows a tool's fields, and `holo tool fx --action move --target Keys --plugin eq
 - Keep each instrument in its range and idiom (see [reference.md](reference.md)): a cello isn't a flute,
   pizzicato strings don't sustain, drum pads use the General MIDI map (36 kick, 38 snare, 42/46 hats…).
 - Shape velocity: phrases rise and fall; accents land on the meter's groups; ghost notes are soft.
+- Put lines for strings, winds and brass on the Performance player (`holo track set T --performance on`;
+  `holo show` says which are on it, `holo instruments` which can be): a note that touches the next runs
+  into it, long ones are re-bowed, and its dynamics pick softer or harder recordings. Write a phrase's
+  notes end to end, leave a gap for a breath, and swell with `dynamics`. Strings that sound like an organ are usually off it.
+  It isn't an articulation (pizzicato, spiccato: which stroke), and those work on it and off it.
 - Voice-lead harmony smoothly (common tones held, small steps) unless the style wants otherwise.
 
 ## Music for a new project (an experience)

@@ -26,7 +26,9 @@ import {
   parseProject,
   performanceSwitch,
   performed,
+  phrases,
   playedDynamics,
+  playsDynamics,
   startsOnPerformance,
   type Track,
   trackLane,
@@ -109,6 +111,13 @@ describe('where a track starts', () => {
     expect(chosenInstrument(sampler('horns'), null, PACKS, true).type).toBe('performance');
     expect(chosenInstrument(sampler('violins'), null, PACKS, false).type).toBe('sampler');
     expect(canPerform(sampler('piano'), PACKS)).toBe(false);
+    // (a harp has the data and nothing to join: it can be put on, and isn't a phrase)
+    expect(canPerform(sampler('harp'), PACKS)).toBe(true);
+    expect(phrases(sampler('harp'), PACKS)).toBe(false);
+    expect(playsDynamics({ instrument: perf('harp') }, PACKS)).toBe(false);
+    expect(playsDynamics({ instrument: perf('violins') }, PACKS)).toBe(true);
+    // (its pack not here: the song's word for it)
+    expect(playsDynamics({ instrument: perf('violins') }, [])).toBe(true);
   });
 });
 

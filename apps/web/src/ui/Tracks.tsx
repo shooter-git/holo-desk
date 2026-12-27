@@ -5,14 +5,16 @@ import {
   type AudioClip,
   automationTargets,
   type Bus,
-  canPerform,
   DIVISIONS,
+  DYNAMICS,
   type FormMark,
   type Instrument,
   meterAt,
+  offersPerformance,
   onPerformance,
   PPQ,
   type Project,
+  playsDynamics,
   quantize,
   type Region,
   type Stack,
@@ -194,12 +196,14 @@ import { drawClipWave, drawFades, fadeTo, trimEnd, trimStart } from './wave.ts';
 
 export const tracksView = new Viewport(store.get().zoom);
 
+/** An instrument under its track's name: its label, and whether it's on the Performance player. */
+export const instrumentSub = (i: Instrument): string =>
+  `${instrumentLabel(i)}${i.type === 'performance' ? ' · Performance' : ''}`;
+
 export function instrumentLabel(i: Instrument): string {
   if (i.type === 'sampler' || i.type === 'performance') {
     const pack = library.packs.find((p) => p.id === i.pack);
-    const title = pack?.instruments.find((x) => x.name === i.name)?.title ?? i.name;
-    // played as its creation plays it: a whole part, planned
-    return i.type === 'performance' ? `${title} (Performance)` : title;
+    return pack?.instruments.find((x) => x.name === i.name)?.title ?? i.name;
   }
   if (i.type === 'synth') return i.preset;
   if (i.type === 'glass') return i.line ? 'Glass Line' : 'Glass';
@@ -341,7 +345,10 @@ function LaneSelect({ track }: { track: Track }) {
   const project = useApp((s) => s.project);
   const param = useApp((s) => s.autoParam[track.id] ?? 'volume');
   if (!project) return null;
-  const targets = automationTargets(project, track.channel);
+  // (dynamics only where they move something)
+  const targets = automationTargets(project, track.channel).filter(
+    (t) => t.param !== DYNAMICS || playsDynamics(track, library.packs) || trackLane(track, DYNAMICS),
+  );
   const lane = trackLane(track, param);
   return (
     <div className="hstack lane-select" onPointerDown={(e) => e.stopPropagation()}>
@@ -349,6 +356,11 @@ function LaneSelect({ track }: { track: Track }) {
         className="select"
         value={param}
         aria-label={`Automation shown for ${track.name}`}
+        title={
+          param === DYNAMICS
+            ? 'Dynamics: how hard it’s played. In Touch, Latch or Write, the mod wheel records it as the song plays'
+            : undefined
+        }
         onChange={(e) => store.set((s) => ({ autoParam: { ...s.autoParam, [track.id]: e.target.value } }))}
       >
         {targets.map((t) => (
@@ -641,7 +653,7 @@ export function openTrackMenu(
             ),
         },
     // (where its instrument has one: on every layout, a finger's too)
-    ...(track.kind === 'instrument' && canPerform(track.instrument, library.packs)
+    ...(track.kind === 'instrument' && offersPerformance(track, library.packs)
       ? [
           {
             label: 'Performance player',
@@ -958,7 +970,7 @@ const TrackRow = memo(function TrackRow({
   }
   const icons = show.trackIcons;
   const frozenWords = leftOut ? 'not loaded here' : freezeWords(freeze);
-  const sub = `${track.kind === 'audio' ? inputLabel(track) : instrumentLabel(track.instrument)}${track.origin?.edited ? ' · edited' : ''}`;
+  const sub = `${track.kind === 'audio' ? inputLabel(track) : instrumentSub(track.instrument)}${track.origin?.edited ? ' · edited' : ''}`;
   const rowClass = `track-row${selected ? ' selected' : ''}${icons ? '' : ' no-icon'}${track.inactive ? ' inactive' : ''}${track.stack ? ' in-stack' : ''}`;
   const nameField = (
     <input
@@ -1622,7 +1634,7 @@ function TrackDock({ track }: { track: Track }) {
             <span className="name-text">{track.name}</span>
             <CommentMark track={track} />
           </div>
-          <div className="sub">{track.kind === 'audio' ? inputLabel(track) : instrumentLabel(track.instrument)}</div>
+          <div className="sub">{track.kind === 'audio' ? inputLabel(track) : instrumentSub(track.instrument)}</div>
         </div>
         <div className="ctl">
           <TrackButtons track={track} power={!icons} />

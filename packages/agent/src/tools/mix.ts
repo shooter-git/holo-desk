@@ -23,6 +23,7 @@ import {
   type PluginDef,
   PRECISION_BANDS,
   type Project,
+  playsDynamics,
   pluginDef,
   presetNamed,
   presetParams,
@@ -1056,7 +1057,9 @@ export const automate: Tool = {
     const project = await ctx.api.song();
     const target = channelRef(project, str(args, 'target'));
     const action = str(args, 'action') ?? 'set';
-    const targets = automationTargets(project, target.channel);
+    // (a Performance track's dynamics only where its instrument sustains: they'd move nothing else)
+    const moves = !hasDynamics(target.track) || playsDynamics(target.track, await ctx.api.packs());
+    const targets = automationTargets(project, target.channel).filter((t) => t.param !== DYNAMICS || moves);
     const lanes = target.track ? trackLanes(target.track) : (target.channel.automation ?? []);
     const given = str(args, 'mode') as AutomationMode | undefined;
     const modeOf = (lane: AutomationLane) => (lane.mode === 'read' ? '' : `, ${lane.mode}`);
@@ -1108,6 +1111,10 @@ export const automate: Tool = {
     // (an installed plugin's parameter by name: its lane is by its place in the plugin's list)
     const hostedAt = await hostedLane(ctx, project, target, spec);
     const param = hostedAt?.param ?? laneParam(project, target, spec);
+    if (param === DYNAMICS && !moves)
+      throw new ToolError(
+        `${target.name}'s instrument doesn't sustain: each note is as hard as its velocity, and dynamics would move nothing`,
+      );
     const known = targets.find((t) => t.param === param);
     const name = known?.name ?? spec;
     const lane = lanes.find((a) => a.param === param);

@@ -38,6 +38,32 @@ export function canPerform(i: Instrument | null | undefined, packs: readonly Per
 }
 
 /**
+ * Whether the player makes phrases of an instrument: one that sustains, so a note can run into the next
+ * and swell. A piano, a harp or a drum may have the data too, and has nothing to join.
+ */
+export function phrases(i: Instrument | null | undefined, packs: readonly PerformancePacks[]): boolean {
+  return fromPack(i) && infoOf(i, packs)?.performance === 'sus';
+}
+
+/**
+ * Whether the studio shows a track the switch: its instrument can be on the player and makes phrases
+ * there, or is on it already (an imported song's piano).
+ */
+export function offersPerformance(t: Pick<Track, 'instrument'>, packs: readonly PerformancePacks[]): boolean {
+  return canPerform(t.instrument, packs) && (onPerformance(t) || phrases(t.instrument, packs));
+}
+
+/** Whether a track's Dynamics lane moves anything: it has one, and its pack (where it's here) says it sustains. */
+export function playsDynamics(
+  t: Pick<Track, 'instrument'> | null | undefined,
+  packs: readonly PerformancePacks[],
+): boolean {
+  if (!t || !hasDynamics(t) || t.instrument.type !== 'performance') return false;
+  const info = infoOf(t.instrument, packs);
+  return !info || info.performance === 'sus';
+}
+
+/**
  * Whether a new track of this instrument starts on the Performance player: bowed strings that sustain.
  * Their notes run into each other, so a note at a time is what makes them sound like an organ. Winds,
  * brass, short strings and the rest start off it, and can be put on.
@@ -74,7 +100,7 @@ export function chosenInstrument(
   // (given as a Performance instrument, with its settings: as it is)
   if (!fromPack(next) || (next.type === 'performance' && on === undefined)) return next;
   if (!canPerform(next, packs)) return on === true ? next : withPerformance(next, false);
-  const start = canPerform(current, packs) ? current?.type === 'performance' : startsOnPerformance(next, packs);
+  const start = current?.type === 'performance' || (!phrases(current, packs) && startsOnPerformance(next, packs));
   return withPerformance(next, on ?? start);
 }
 
@@ -171,7 +197,9 @@ export function withDynamics(
   const play: PerformancePlay = points.length
     ? {
         ...rest,
-        dyn: points.map(([t, v]): [number, number] => [t, Math.min(1, Math.max(0, v))]).sort((a, b) => a[0] - b[0]),
+        dyn: points
+          .map(([t, v]): [number, number] => [t, Math.round(Math.min(1, Math.max(0, v)) * 1e4) / 1e4])
+          .sort((a, b) => a[0] - b[0]),
         ...(to === 'read' ? {} : { dynMode: to }),
       }
     : rest;

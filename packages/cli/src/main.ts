@@ -80,6 +80,7 @@ import {
   parsePosition,
   parseProject,
   performanceSwitch,
+  playsDynamics,
   pluginDef,
   type SampleMic,
   SYNTH_MACROS,
@@ -729,12 +730,20 @@ async function main(): Promise<void> {
     case 'instruments': {
       console.log(`Built-in: ${SYNTH_PRESETS.map((p) => `synth:"${p}"`).join(', ')}`);
       const packs =
-        await call<{ id: string; name: string; instruments: { name: string; title: string; category: string }[] }[]>(
-          '/api/packs',
-        );
+        await call<
+          {
+            id: string;
+            name: string;
+            instruments: { name: string; title: string; category: string; performance?: string }[];
+          }[]
+        >('/api/packs');
       for (const p of packs) {
         console.log(`\n${p.name} (${p.id})`);
-        for (const i of p.instruments) console.log(`  ${p.id}/${i.name}  ${i.title}  [${i.category}]`);
+        // (Performance: it can be played as phrases, holo track set T --performance on)
+        for (const i of p.instruments)
+          console.log(
+            `  ${p.id}/${i.name}  ${i.title}  [${i.category}]${i.performance === 'sus' ? '  (Performance)' : ''}`,
+          );
       }
       // installed plugin instruments, on the computers an open studio reaches (their HO[LO] Engines)
       const installed = await call<{
@@ -1236,6 +1245,8 @@ async function main(): Promise<void> {
           throw new Error(
             `${target.name} has no dynamics to move: it isn't on the Performance player (holo track set ${target.name.includes(' ') ? `"${target.name}"` : target.name} --performance on, where its pack can)`,
           );
+        if (!playsDynamics(target.track, await call<PackInstruments[]>('/api/packs')))
+          throw new Error(`${target.name}'s instrument doesn't sustain: each note is as hard as its velocity`);
       } else if (!['volume', 'pan', 'mute'].includes(spec)) {
         throw new Error('PARAM is volume, pan, mute, distance, dynamics, send:BUS or TYPE.PARAM (e.g. reverb.mix)');
       }

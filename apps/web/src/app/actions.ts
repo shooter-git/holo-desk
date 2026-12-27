@@ -60,6 +60,7 @@ import {
   parseProject,
   performanceSwitch,
   performed,
+  playsDynamics,
   pluginDef,
   projectEnd,
   quantize,
@@ -1914,7 +1915,13 @@ midi.onEvent((e) => {
   if (midi.ports.find((x) => x.name === e.port)?.source === 'ai') return;
   const s = store.get();
   for (const id of heardBy(s.project, s.selectedTrack, e.port, (e.status & 0x0f) + 1))
-    recordDynamics(id, e.d2 / 127, passWritten);
+    if (
+      playsDynamics(
+        s.project?.tracks.find((t) => t.id === id),
+        library.packs,
+      )
+    )
+      recordDynamics(id, e.d2 / 127, passWritten);
 });
 
 async function switchEngine(remote: boolean): Promise<void> {

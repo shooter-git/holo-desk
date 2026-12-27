@@ -22,7 +22,7 @@ import { hosted } from '../audio/hosted.ts';
 import { midi } from '../audio/midi.ts';
 import { library, type PackSummary } from '../audio/samples.ts';
 import { wake } from '../ui/frame.ts';
-import { inputLabel, instrumentLabel } from '../ui/Tracks.tsx';
+import { inputLabel, instrumentSub } from '../ui/Tracks.tsx';
 import {
   apply,
   applyJob,
@@ -154,7 +154,7 @@ function songShape(p: Project | null): { markers: unknown[]; tracks: unknown[]; 
       name: t.name,
       color: t.color,
       kind: t.kind,
-      sub: t.kind === 'audio' ? inputLabel(t) : instrumentLabel(t.instrument),
+      sub: t.kind === 'audio' ? inputLabel(t) : instrumentSub(t.instrument),
       instrument: t.instrument,
       armed: t.armed,
       mute: t.channel.mute,

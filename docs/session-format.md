@@ -85,7 +85,8 @@ in what's missing.
   where that's free) and drop it when no note is on it any more. Songs made before keep their lists
   as they are. A tremolo written on a note on a tremolo articulation plays as that one held note.
 - `x.legato` (a Performance instrument's hand-over): `true` slurs the note in from the one before it
-  in the same voice, `false` starts it with a fresh bow even when the two touch. Unset, a note slurs
+  in the same voice, `false` starts it with a fresh bow even when the two touch (off the Performance
+  player it's kept, and not heard). Unset, a note slurs
   in when it starts within the instrument's legato gap (0.06 s) of the one before ending, as it always
   has. The Piano Roll's Legato tools and the score's slurs set it; nothing else does.
 - Controller lanes are keyed by CC number, `pb` (pitch bend, −8192…8191) or `at` (channel pressure),
@@ -179,7 +180,19 @@ depends on the next one), the way Hallowed Lanterns' own code plays it:
   re-bowing, looped sustains, its random choices (numpy's generator, named as Hallowed Lanterns names
   it) from `seed`. Its `play` takes that sampler's `play()` arguments. The pack must carry its `performance` data
   (a creation that measures its samples can write it into the pack's manifest); live playing goes to
-  the pack's plain sampler.
+  the pack's plain sampler, and controller lanes don't move its planned notes.
+- A track goes on the Performance player and off it by its instrument's `type`: `performance` and
+  `sampler` name the same pack instrument, and each keeps the other's settings while it isn't playing
+  (`play` on a `sampler`, its knobs' `params` on a `performance`), so switching loses nothing. Its
+  articulations' instruments go with it. `packages/session/src/performance-player.ts` has the rules:
+  what can be on it, and that a new track of bowed strings starts there (a song's own tracks are never
+  switched by being opened).
+- `play.dyn` is the track's **Dynamics lane**: the studio, the agent (`automate`'s `dynamics`) and
+  `holo automate` draw it as they do any lane, through the `setAutomation` operation with the param
+  `dynamics` (0–1), which writes it there and nowhere else. It's always eased between its points. Each
+  note plays the recording that fits its mean, at the curve's level as it goes; its velocity moves it
+  up to 0.3 of the way either side. `play.dynMode` is the lane's mode where it isn't Read (`off`: the
+  points are kept, and each note is as hard as its velocity). Repeats play it as they play the notes.
 - **Glass**: Hallowed Lanterns' bowed-glass voices; `options` take `glass()`'s and `glass_line()`'s arguments.
 - A note can keep how its creation performed it, `x.perf`: `{ t, d }` in seconds, `v` 0–1, `p` the
   creation's pitch, `i` its place in the creation's list, and `tick`, `len`, `vel`: where the note

@@ -2928,6 +2928,10 @@ a.btn {
   cursor: pointer;
 }
 
+.slot-edit:has(+ .slot-edit) {
+  margin-right: 0;
+}
+
 @media (hover: hover) {
   .slot-edit:hover {
     background: rgb(255 255 255 / 0.18);
@@ -3033,6 +3037,13 @@ a.btn {
     content: "";
     position: absolute;
     inset: -3px -6px -3px -10px;
+  }
+  /* (two side by side: each reaches out on its own side, and neither over the other) */
+  .slot-edit:has(+ .slot-edit)::before {
+    right: -1px;
+  }
+  .slot-edit + .slot-edit::before {
+    left: -1px;
   }
   .slot.instrument {
     gap: 2px;

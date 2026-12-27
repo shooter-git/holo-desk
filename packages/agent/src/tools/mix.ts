@@ -8,8 +8,10 @@ import {
   automationModeName,
   automationTargets,
   type Channel,
+  DYNAMICS,
   feedsBack,
   formatParam,
+  hasDynamics,
   type KeyPoint,
   keysOf,
   keyTonic,
@@ -27,12 +29,13 @@ import {
   SCALES,
   sidechainOf,
   tickToBarBeat,
+  trackLanes,
   warmthHeard,
   warmthPlace,
   warmthText,
 } from '@holo/session';
 import type { Args } from '../args.ts';
-import { laneTolerance, spliceLane, thinPoints } from '../edits/automation.ts';
+import { keptPoints, laneRange, laneTolerance, spliceLane, spokenValue, thinPoints } from '../edits/automation.ts';
 import { type CopiedPlugins, copyPlugins, pasteOps } from '../edits/copy.ts';
 import { drumHitsTrack } from '../edits/drum-hits.ts';
 import { toNotesOps, toNotesRefusal, toNotesSpan } from '../edits/midi-to-notes.ts';
@@ -905,6 +908,15 @@ function laneParam(project: Project, target: ChannelRef, spec: string): string {
     return `send:${bus.id}`;
   }
   if (['volume', 'pan', 'mute'].includes(spec)) return spec;
+  if (/^dynamics$/i.test(spec)) {
+    if (!hasDynamics(target.track))
+      throw new ToolError(
+        target.track
+          ? `${target.name} has no dynamics to move: it isn't on the Performance player (track_set "performance": true puts it on, where its pack can)`
+          : `${target.name} has no dynamics: they're a Performance track's`,
+      );
+    return DYNAMICS;
+  }
   if (spec === 'distance') {
     if (!target.channel.stage)
       throw new ToolError(`${target.name} isn't on a stage (track_set's "stage" puts it on one)`);
@@ -915,7 +927,7 @@ function laneParam(project: Project, target: ChannelRef, spec: string): string {
   const dot = spec.lastIndexOf('.');
   if (!raw && dot <= 0)
     throw new ToolError(
-      '"param" is volume, pan, mute, distance, send:BUS, or a plugin\'s TYPE.PARAM (e.g. reverb.mix, eq#2.hsGain, fx_….mix)',
+      '"param" is volume, pan, mute, distance, dynamics, send:BUS, or a plugin\'s TYPE.PARAM (e.g. reverb.mix, eq#2.hsGain, fx_….mix)',
     );
   const ref = raw ? (raw[1] as string) : spec.slice(0, dot);
   const id = raw ? (raw[2] as string) : spec.slice(dot + 1);
@@ -1011,13 +1023,13 @@ const MODE_WORDS =
 export const automate: Tool = {
   name: 'automate',
   kind: 'change',
-  summary: `Automation on a track, a bus or the master ("target"; "master" for the master): how a setting moves through the song. action "list" gives every setting there that can move (with its range, its value now, and its lane if it has one); "show" a lane's points; "set" (the default) writes "points", position=value pairs, e.g. "9=-24 13=-6 17.3=-6 21=-30" (between them the value moves in a line; "smooth" eases it), in place of the lane; "replace" writes them over the lane between the first and the last only, joining what's on either side; "thin" keeps only the points that hold the shape (0.1 dB, half a percent of a knob's travel, steps exact); "clear" removes the lane. "mode" is a lane's: ${MODE_WORDS}; given alone it sets the lane's mode, or every lane's on the target when "param" is left out ("off" and "read" as actions do the same). "param" is volume (dB), pan (-1..1), mute (0/1), distance (0 near … 1 far, for a channel on a stage), send:BUS (dB, e.g. send:Reverb), or an audio effect's parameter: TYPE.PARAM for the first of that type (reverb.mix), TYPE#2.PARAM for the second (eq#2.hsGain), or PLUGIN_ID.PARAM; an installed plugin's by its own parameter's name, 0 to 1: instrument.NAME for a track's plugin instrument, PLUGIN.NAME for an installed effect (fx params lists them).`,
+  summary: `Automation on a track, a bus or the master ("target"; "master" for the master): how a setting moves through the song. action "list" gives every setting there that can move (with its range, its value now, and its lane if it has one); "show" a lane's points; "set" (the default) writes "points", position=value pairs, e.g. "9=-24 13=-6 17.3=-6 21=-30" (between them the value moves in a line; "smooth" eases it), in place of the lane; "replace" writes them over the lane between the first and the last only, joining what's on either side; "thin" keeps only the points that hold the shape (0.1 dB, half a percent of a knob's travel, steps exact); "clear" removes the lane. "mode" is a lane's: ${MODE_WORDS}; given alone it sets the lane's mode, or every lane's on the target when "param" is left out ("off" and "read" as actions do the same). "param" is volume (dB), pan (-1..1), mute (0/1), distance (0 near … 1 far, for a channel on a stage), dynamics (percent, 0 the softest … 100 the hardest, on a track on the Performance player: how hard it's played, each note on the recording that fits as well as at that level, always eased between points; swells and phrases go here rather than in volume), send:BUS (dB, e.g. send:Reverb), or an audio effect's parameter: TYPE.PARAM for the first of that type (reverb.mix), TYPE#2.PARAM for the second (eq#2.hsGain), or PLUGIN_ID.PARAM; an installed plugin's by its own parameter's name, 0 to 1: instrument.NAME for a track's plugin instrument, PLUGIN.NAME for an installed effect (fx params lists them).`,
   args: [
     { name: 'target', type: 'string', describe: 'A track or bus name (or id), or "master"', required: true },
     {
       name: 'param',
       type: 'string',
-      describe: 'volume, pan, mute, distance, send:BUS, TYPE.PARAM, TYPE#2.PARAM or fx_ID.PARAM',
+      describe: 'volume, pan, mute, distance, dynamics, send:BUS, TYPE.PARAM, TYPE#2.PARAM or fx_ID.PARAM',
     },
     { name: 'points', type: 'string', describe: 'position=value pairs, e.g. "9=-24 13=-6 17=-6"', maxLength: 4000 },
     { name: 'smooth', type: 'boolean', describe: 'Ease between the points instead of straight lines' },
@@ -1045,15 +1057,16 @@ export const automate: Tool = {
     const target = channelRef(project, str(args, 'target'));
     const action = str(args, 'action') ?? 'set';
     const targets = automationTargets(project, target.channel);
+    const lanes = target.track ? trackLanes(target.track) : (target.channel.automation ?? []);
     const given = str(args, 'mode') as AutomationMode | undefined;
     const modeOf = (lane: AutomationLane) => (lane.mode === 'read' ? '' : `, ${lane.mode}`);
     if (action === 'list') {
       const lines = targets.map((t) => {
-        const lane = target.channel.automation?.find((a) => a.param === t.param);
-        const range =
-          t.stepped && t.min === 0 && t.max === 1 ? '0/1' : `${t.min}..${t.max}${t.unit ? ` ${t.unit}` : ''}`;
+        const lane = lanes.find((a) => a.param === t.param);
+        const { min, max } = laneRange(t);
+        const range = t.stepped && min === 0 && max === 1 ? '0/1' : `${min}..${max}${t.unit ? ` ${t.unit}` : ''}`;
         const fxId = /^fx:([^:]+):/.exec(t.param)?.[1];
-        return `  ${paramWords(project, target.channel, t.param)} (${t.name}${fxId ? `, ${fxId}` : ''}): ${range}${t.stepped && t.param !== 'mute' ? ', in steps' : ''}, now ${Math.round(t.value * 1000) / 1000}${lane ? `; lane: ${plural(lane.points.length, 'point')}${modeOf(lane)}${lane.curve === 'smooth' ? ', smooth' : ''}` : ''}`;
+        return `  ${paramWords(project, target.channel, t.param)} (${t.name}${fxId ? `, ${fxId}` : ''}): ${range}${t.stepped && t.param !== 'mute' ? ', in steps' : ''}, ${t.param === DYNAMICS ? (lane ? 'drawn' : 'each note as hard as its velocity') : `now ${spokenValue(t, t.value)}`}${lane ? `; lane: ${plural(lane.points.length, 'point')}${modeOf(lane)}${lane.curve === 'smooth' ? ', smooth' : ''}` : ''}`;
       });
       // A send's lane is listed only once the send is there: the buses it could send to besides are
       // named, so a channel with no sends yet (a stack's bus) doesn't read as one that can't send
@@ -1072,7 +1085,6 @@ export const automate: Tool = {
     const asMode: AutomationMode | undefined =
       action === 'off' || action === 'read' ? action : action === 'set' && !str(args, 'points') ? given : undefined;
     if (asMode && str(args, 'param') === undefined) {
-      const lanes = target.channel.automation ?? [];
       if (!lanes.length)
         throw new ToolError(
           `${target.name} has no automation lanes yet: a mode goes on its lanes (draw one, or record one in the studio)`,
@@ -1098,12 +1110,12 @@ export const automate: Tool = {
     const param = hostedAt?.param ?? laneParam(project, target, spec);
     const known = targets.find((t) => t.param === param);
     const name = known?.name ?? spec;
-    const lane = target.channel.automation?.find((a) => a.param === param);
+    const lane = lanes.find((a) => a.param === param);
     if (action === 'show') {
       if (!lane) return { text: `${target.name} has no ${name} automation.` };
       return {
         text: `${target.name}: ${name} (${paramWords(project, target.channel, param)}), ${lane.mode}${lane.curve === 'smooth' ? ', smooth' : ''}: ${lane.points
-          .map(([t, v]) => `${posText(project, t)}=${Math.round(v * 1000) / 1000}`)
+          .map(([t, v]) => `${posText(project, t)}=${spokenValue(known, v)}`)
           .join(' ')}`,
       };
     }
@@ -1124,14 +1136,17 @@ export const automate: Tool = {
       .split(/[\s,]+/)
       .filter(Boolean);
     if (!words.length) throw new ToolError('Give the points, e.g. "9=-24 13=-6 17=-6"');
-    const given_ = words.map((w): [number, number] => {
+    const typed = words.map((w): [number, number] => {
       const m = /^([\d.]+|t:\d+)=(-?[\d.]+)$/.exec(w);
       if (!m) throw new ToolError(`"${w}": points are position=value, e.g. 9=-12 or 9.3=0.5`);
-      const value = Number(m[2]);
-      if (known && (value < known.min || value > known.max))
-        throw new ToolError(`${name} goes from ${known.min} to ${known.max} (got ${value})`);
-      return [position(project, m[1] as string), value];
+      return [position(project, m[1] as string), Number(m[2])];
     });
+    let given_: [number, number][];
+    try {
+      given_ = keptPoints(known, typed);
+    } catch (err) {
+      throw new ToolError(err instanceof Error ? err.message : String(err));
+    }
     const pass =
       bool(args, 'thin') && known
         ? thinPoints(given_, laneTolerance(target.channel, known))

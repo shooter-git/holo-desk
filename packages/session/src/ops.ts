@@ -11,6 +11,7 @@ import { freezeKey as frozenKeyOf, renderFiles } from './freeze.ts';
 import type { HostedPlugin } from './hosted.ts';
 import { keysForText, textForKeys } from './keysig.ts';
 import { MIDI_MAP_MAX, readMidiMapping } from './midi-map.ts';
+import { DYNAMICS, hasDynamics, withDynamics } from './performance-player.ts';
 import { busLoop } from './routing.ts';
 import { settle, stackBlocks, stackVolume } from './stacks.ts';
 import type {
@@ -137,7 +138,10 @@ export type Op =
   /** The same for the region's score marks. */
   | { op: 'setMarksIn'; track: string; region: string; from: number; to: number; marks: Mark[] }
   | { op: 'setCC'; track: string; region: string; lane: string; points: CCPoint[] }
-  /** `target` a track id, a bus id or "master"; no points removes the lane. */
+  /**
+   * `target` a track id, a bus id or "master"; no points removes the lane. A track's "dynamics" (0 to 1,
+   * eased between its points whatever `curve` says) are kept with its Performance instrument.
+   */
   | {
       op: 'setAutomation';
       target: string;
@@ -738,6 +742,13 @@ export function applyOp(project: Project, op: Op): Project {
       return letGoRenders(next, renderFiles(t.frozen));
     }
     case 'setAutomation':
+      // (a Performance part's dynamics are its instrument's: performance-player.ts)
+      if (op.param === DYNAMICS)
+        return mapTrack(project, op.target, (t) => {
+          if (t.instrument.type !== 'performance' || !hasDynamics(t))
+            throw new OpError(`${t.name} has no dynamics to move: it isn't on the Performance player`);
+          return { ...t, instrument: withDynamics(t.instrument, op.points, op.mode) };
+        });
       return mapChannel(project, op.target, (c) => {
         const others = (c.automation ?? []).filter((a) => a.param !== op.param);
         const prev = c.automation?.find((a) => a.param === op.param);

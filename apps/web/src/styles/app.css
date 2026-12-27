@@ -2945,6 +2945,12 @@ a.btn {
   color: #1c1505;
 }
 
+/* its Performance player, from the instrument slot: lit while the track is on it */
+.slot-edit.perf.on {
+  background: #b69cff;
+  color: #1a1130;
+}
+
 .slot-edit:disabled {
   cursor: default;
   opacity: 0.4;

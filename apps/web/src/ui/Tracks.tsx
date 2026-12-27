@@ -5,11 +5,12 @@ import {
   type AudioClip,
   automationTargets,
   type Bus,
+  canPerform,
   DIVISIONS,
   type FormMark,
-  findLane,
   type Instrument,
   meterAt,
+  onPerformance,
   PPQ,
   type Project,
   quantize,
@@ -19,6 +20,7 @@ import {
   type Track,
   ticksPerBar,
   tickToBarBeat,
+  trackLane,
 } from '@holo/session';
 import {
   Activity,
@@ -72,6 +74,8 @@ import {
   samplerFromRegion,
   selectTrack,
   setCycle,
+  setInstrument,
+  setPerformance,
   setTrackActive,
   showNow,
   splitAtPlayhead,
@@ -211,7 +215,8 @@ export function instrumentLabel(i: Instrument): string {
 }
 
 /** The menu of instruments to put on a track (or a new one). */
-export function instrumentMenu(onPick: (i: Instrument) => void): MenuEntry[] {
+/** `own`: a sound of the user's own, taken as they saved it. */
+export function instrumentMenu(onPick: (i: Instrument, own?: boolean) => void): MenuEntry[] {
   // the user's own instrument sounds first (kept on the host, in every song)
   const sounds = yourPresets().filter((x) => x.kind === 'sound');
   const entries: MenuEntry[] = sounds.length
@@ -220,7 +225,7 @@ export function instrumentMenu(onPick: (i: Instrument) => void): MenuEntry[] {
         ...sounds.map((x) => ({
           label: x.name,
           hint: x.type,
-          onSelect: () => onPick(structuredClone((x.data as SoundData).instrument)),
+          onSelect: () => onPick(structuredClone((x.data as SoundData).instrument), true),
         })),
         'sep',
       ]
@@ -337,7 +342,7 @@ function LaneSelect({ track }: { track: Track }) {
   const param = useApp((s) => s.autoParam[track.id] ?? 'volume');
   if (!project) return null;
   const targets = automationTargets(project, track.channel);
-  const lane = findLane(track.channel, param);
+  const lane = trackLane(track, param);
   return (
     <div className="hstack lane-select" onPointerDown={(e) => e.stopPropagation()}>
       <select
@@ -348,7 +353,7 @@ function LaneSelect({ track }: { track: Track }) {
       >
         {targets.map((t) => (
           <option key={t.param} value={t.param}>
-            {findLane(track.channel, t.param)?.points.length ? '● ' : ''}
+            {trackLane(track, t.param)?.points.length ? '● ' : ''}
             {t.name}
           </option>
         ))}
@@ -632,11 +637,20 @@ export function openTrackMenu(
             openMenu(
               x,
               y,
-              instrumentMenu((i) =>
-                apply([{ op: 'updateTrack', track: track.id, patch: { instrument: i } }], 'Instrument'),
-              ),
+              instrumentMenu((i, own) => setInstrument(track.id, i, false, own)),
             ),
         },
+    // (where its instrument has one: on every layout, a finger's too)
+    ...(track.kind === 'instrument' && canPerform(track.instrument, library.packs)
+      ? [
+          {
+            label: 'Performance player',
+            hint: 'phrases, not notes',
+            checked: onPerformance(track),
+            onSelect: () => setPerformance(track.id, !onPerformance(track)),
+          },
+        ]
+      : []),
     {
       label: track.armed ? 'Disarm' : 'Arm for recording',
       // (an inactive track records nothing, nor does a frozen one: it plays its render)
@@ -2631,7 +2645,7 @@ export function TracksArea() {
     selectTrack(track.id);
     const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
     const target = targetOf(project, track, store.get().autoParam[track.id] ?? 'volume');
-    const lane = findLane(track.channel, target.param);
+    const lane = trackLane(track, target.param);
     const points = (lane?.points ?? []).map((p): [number, number] => [p[0], p[1]]);
     const g = laneGeometry(index, trackHeight, tracksView.y);
     const toY = (v: number) => g.top + (1 - norm(track.channel, target, v)) * g.height;

@@ -19,6 +19,7 @@ import type { HostedPlugin } from './hosted.ts';
 import { keyAt, keysOf } from './keysig.ts';
 import { laneRest, laneStands } from './lanes.ts';
 import type { Op } from './ops.ts';
+import { dynamicsLane, trackLanes, withDynamics } from './performance-player.ts';
 import { realize } from './realize.ts';
 import { bpmAt, meterAt, secondsToTick, ticksPerBar, tickToSeconds } from './time.ts';
 import type {
@@ -520,6 +521,13 @@ function playedChannel(c: Channel, map: PlayMap | null): Channel {
   }));
 }
 
+/** A track's instrument as it's played: a Performance part's dynamics go through the repeats with its notes. */
+function playedInstrument(t: Track, map: PlayMap | null): Track['instrument'] {
+  const lane = map && dynamicsLane(t);
+  if (!map || !lane || t.instrument.type !== 'performance') return t.instrument;
+  return withDynamics(t.instrument, cutAutomation(lane, map));
+}
+
 const textKeys = new Map<string | null, KeyPoint[]>();
 
 /** The song's keys, the same list each time for the same song (a key given only as text too). */
@@ -809,7 +817,10 @@ export function performed(project: Project, plays?: PlaysHosted): Project {
         memo(trackCache, t, [map, project.tempo, project.keys, project.key], () => {
           const regions = playedRegions(t.regions, map, project.tempo, keys, t.articulations, onPlugin(t));
           const channel = playedChannel(t.channel, map);
-          return regions === t.regions && channel === t.channel ? t : { ...t, regions, channel };
+          const instrument = playedInstrument(t, map);
+          return regions === t.regions && channel === t.channel && instrument === t.instrument
+            ? t
+            : { ...t, regions, channel, instrument };
         }),
       ),
     ),
@@ -871,13 +882,14 @@ export function unrollOps(project: Project): Op[] {
     for (const r of cutRegions(t.regions, map, opts, onPlugin(t)))
       ops.push({ op: 'addRegion', track: t.id, region: r });
   }
-  const channels: [string, Channel][] = [
-    ['master', project.master],
-    ...project.buses.map((b): [string, Channel] => [b.id, b.channel]),
-    ...project.tracks.map((t): [string, Channel] => [t.id, t.channel]),
+  const channels: [string, readonly AutomationLane[]][] = [
+    ['master', project.master.automation ?? []],
+    ...project.buses.map((b): [string, readonly AutomationLane[]] => [b.id, b.channel.automation ?? []]),
+    // (a Performance part's dynamics with them)
+    ...project.tracks.map((t): [string, readonly AutomationLane[]] => [t.id, trackLanes(t)]),
   ];
-  for (const [target, c] of channels) {
-    for (const lane of c.automation ?? []) {
+  for (const [target, lanes] of channels) {
+    for (const lane of lanes) {
       ops.push({
         op: 'setAutomation',
         target,

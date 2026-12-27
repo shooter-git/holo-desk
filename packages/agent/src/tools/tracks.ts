@@ -12,6 +12,8 @@ import {
   type Channel,
   type ChannelPatch,
   COMMENT_MAX,
+  canPerform,
+  chosenInstrument,
   FM6_SOUNDS,
   frozenState,
   type Instrument,
@@ -22,12 +24,14 @@ import {
   newTrack,
   newTrackColor,
   type Op,
+  onPerformance,
   type PackSound,
   PRISM_MACRO_IDS,
   PRISM_SOUNDS,
   type Project,
   packLookup,
   padLines,
+  performanceSwitch,
   prismKey,
   type Stage,
   SYNTH_FAMILIES,
@@ -117,13 +121,26 @@ function soundRef(packs: PackSummary[], spec: string): PackSound {
 const describeInstrument = (i: Instrument): string =>
   i.type === 'synth'
     ? `synth:${i.preset}`
-    : i.type === 'sampler'
-      ? `${i.pack}/${i.name}`
+    : i.type === 'sampler' || i.type === 'performance'
+      ? `${i.pack}/${i.name}${i.type === 'performance' ? ' (on the Performance player)' : ''}`
       : i.type === 'sample'
         ? 'a Sampler'
         : i.type === 'plugin'
           ? `plugin:${i.plugin.name} (installed, on ${i.hostName || 'another computer'})`
           : i.type;
+
+/** An instrument as a track takes it, on the Performance player where it starts there or `on` says so; refused where it can't be. */
+async function onPlayer(api: JobApi, next: Instrument, current: Instrument | null, on?: boolean): Promise<Instrument> {
+  if (next.type !== 'sampler' && next.type !== 'performance') {
+    if (on)
+      throw new ToolError(`Only a pack's instrument has a Performance player: ${describeInstrument(next)} has none`);
+    return next;
+  }
+  const packs = await api.packs();
+  if (on && !canPerform(next, packs))
+    throw new ToolError(`${next.pack}/${next.name} has no Performance data in its pack: it plays a note at a time`);
+  return chosenInstrument(next, current, packs, on);
+}
 
 /** track_add's copy_of: a track duplicated, as the studio's Duplicate makes it (edits/copy.ts). */
 async function duplicateTool(ctx: ToolContext, project: Project, args: Args): Promise<ToolResult> {
@@ -158,7 +175,7 @@ async function duplicateTool(ctx: ToolContext, project: Project, args: Args): Pr
 export const trackAdd: Tool = {
   name: 'track_add',
   kind: 'change',
-  summary: `Add an instrument track. "instrument" is a built-in synth ("synth:Soft Keys", "synth:Warm Pad", "synth:Fat Mono") or an installed pack's instrument ("vsco2/violins_pizz") or an installed plugin instrument on a computer an open studio reaches ("plugin:NAME", or "plugin:NAME@COMPUTER"; it starts on its own default sound: fx "params" and "window" choose one); ${SAMPLER_INSTRUMENT}; "sound" is instead a palette's ready-made sound ("pack/Sound name", with its effects, room and level). The instruments and packs tools list them. A new track sends a little to the song's first reverb bus. "stack" puts it in a track stack (and, when the stack has a bus, plays it through that bus: the reply says so). Example: {"name": "Counter-melody", "instrument": "synth:Soft Keys"}.`,
+  summary: `Add an instrument track. "instrument" is a built-in synth ("synth:Soft Keys", "synth:Warm Pad", "synth:Fat Mono") or an installed pack's instrument ("vsco2/violins_pizz") or an installed plugin instrument on a computer an open studio reaches ("plugin:NAME", or "plugin:NAME@COMPUTER"; it starts on its own default sound: fx "params" and "window" choose one); ${SAMPLER_INSTRUMENT}; "sound" is instead a palette's ready-made sound ("pack/Sound name", with its effects, room and level). The instruments and packs tools list them. A new track sends a little to the song's first reverb bus. Bowed strings start on the Performance player ("performance"), so their lines are phrased. "stack" puts it in a track stack (and, when the stack has a bus, plays it through that bus: the reply says so). Example: {"name": "Counter-melody", "instrument": "synth:Soft Keys"}.`,
   args: [
     {
       name: 'name',
@@ -189,6 +206,12 @@ export const trackAdd: Tool = {
       type: 'string',
       describe:
         'A palette\'s sound, pack/Sound name, or one of the user\'s own, "Your sounds/NAME" (instead of instrument)',
+    },
+    {
+      name: 'performance',
+      type: 'boolean',
+      describe:
+        'The Performance player: notes joined into phrases, as players do (bowed strings start on it; others that can be, off it)',
     },
     { name: 'volume', type: 'number', describe: 'Fader in dB (0 is unity)', min: -60, max: 12 },
     { name: 'pan', type: 'number', describe: '-1 (left) to 1 (right)', min: -1, max: 1 },
@@ -234,7 +257,12 @@ export const trackAdd: Tool = {
       ops = made.ops;
       what = `the sound ${soundSpec}`;
     } else {
-      const instrument = await instrumentRef(ctx.api, str(args, 'instrument') ?? 'synth:Soft Keys');
+      const instrument = await onPlayer(
+        ctx.api,
+        await instrumentRef(ctx.api, str(args, 'instrument') ?? 'synth:Soft Keys'),
+        null,
+        bool(args, 'performance'),
+      );
       const color = newTrackColor(
         project.tracks,
         { kind: 'instrument', instrument, name },
@@ -282,7 +310,7 @@ export const trackSet: Tool = {
   name: 'track_set',
   kind: 'change',
   summary:
-    'Change a track: its name, its icon ("auto": the one its instrument suggests) and color (#rrggbb), fader (volume in dB, 0 is unity), pan (-1 left … 1 right), mute, solo, record arm, instrument ("synth:PRESET", "pack/name" or "sample:RECORDING"), its place in the track list (1 is the top), its sends to buses ([{"bus": "Reverb", "level": -12}], in dB; -144 or less is off; "pre": true takes a send before the fader, pan and mute, false after them, as a new one is), its output ("Stereo Out" or a bus), the track stack it\'s in ("stack": a stack\'s name, or "none" to take it out; into a stack with a bus it plays through that bus, and out of one back to Stereo Out, which the reply says), or whether it\'s inactive (switched off: kept and still editable, but not played, loaded or recorded, which frees its CPU and memory; it\'s disarmed too). "comment" replaces its comments: plain words people keep with it (the microphone, the room, the take), never heard; song_show shows them, and "" clears them. "freeze": true renders it on the host, through its instrument and effects, and it plays that render (light to play, as on a phone; its fader, pan, sends and mute stay live): editing a frozen track plays it live again, out of date, until it\'s frozen again, so freeze again once you\'re done editing, not between edits; "freeze": false plays it live. Where it takes Console Warmth (song_set "warmth"): "warmth" "after" its plugins (every track does unless it says otherwise), "before" them, or "off". Its "stage" (the mixer\'s Stage slot: a near and a far seat, each sending to its own rooms, and a distance between them that automate\'s "distance" can move): {"distance": 0–1, "near"/"far": {"depth": 0–1, "sends": [{"bus", "level" -60…6 dB, or "off"}]}}, put on one if it wasn\'t; {"off": true} takes it off; song_show lists the stages. A bus (a reverb\'s, a stack\'s) is set the same way, by its name: its fader, pan, mute, sends, output, warmth (a bus takes none unless it says so), stage, name and color. A bus can\'t send or play into one that plays back into it. Example: {"track": "Strings", "volume": -4, "pan": -0.3}.',
+    'Change a track: its name, its icon ("auto": the one its instrument suggests) and color (#rrggbb), fader (volume in dB, 0 is unity), pan (-1 left … 1 right), mute, solo, record arm, instrument ("synth:PRESET", "pack/name" or "sample:RECORDING"), whether it\'s on the Performance player ("performance": a pack\'s strings, and other instruments its pack measured for it, played as phrases: each note runs into the next where they touch, long ones are re-bowed, and each is on the recording that fits how hard it\'s played, which automate\'s "dynamics" moves; off it, notes are played one at a time, like keys, and slurs aren\'t heard. Articulations are another thing, which stroke is played, and work on both), its place in the track list (1 is the top), its sends to buses ([{"bus": "Reverb", "level": -12}], in dB; -144 or less is off; "pre": true takes a send before the fader, pan and mute, false after them, as a new one is), its output ("Stereo Out" or a bus), the track stack it\'s in ("stack": a stack\'s name, or "none" to take it out; into a stack with a bus it plays through that bus, and out of one back to Stereo Out, which the reply says), or whether it\'s inactive (switched off: kept and still editable, but not played, loaded or recorded, which frees its CPU and memory; it\'s disarmed too). "comment" replaces its comments: plain words people keep with it (the microphone, the room, the take), never heard; song_show shows them, and "" clears them. "freeze": true renders it on the host, through its instrument and effects, and it plays that render (light to play, as on a phone; its fader, pan, sends and mute stay live): editing a frozen track plays it live again, out of date, until it\'s frozen again, so freeze again once you\'re done editing, not between edits; "freeze": false plays it live. Where it takes Console Warmth (song_set "warmth"): "warmth" "after" its plugins (every track does unless it says otherwise), "before" them, or "off". Its "stage" (the mixer\'s Stage slot: a near and a far seat, each sending to its own rooms, and a distance between them that automate\'s "distance" can move): {"distance": 0–1, "near"/"far": {"depth": 0–1, "sends": [{"bus", "level" -60…6 dB, or "off"}]}}, put on one if it wasn\'t; {"off": true} takes it off; song_show lists the stages. A bus (a reverb\'s, a stack\'s) is set the same way, by its name: its fader, pan, mute, sends, output, warmth (a bus takes none unless it says so), stage, name and color. A bus can\'t send or play into one that plays back into it. Example: {"track": "Strings", "volume": -4, "pan": -0.3}.',
   args: [
     {
       name: 'track',
@@ -302,6 +330,12 @@ export const trackSet: Tool = {
       name: 'instrument',
       type: 'string',
       describe: 'synth:PRESET, pack/name, plugin:NAME (installed) or sample:RECORDING',
+    },
+    {
+      name: 'performance',
+      type: 'boolean',
+      describe:
+        'true puts it on the Performance player (its notes, articulations and settings stay), false takes it off',
     },
     {
       name: 'index',
@@ -412,10 +446,18 @@ export const trackSet: Tool = {
       done.push(comment.trim() ? 'comments set' : 'comments cleared');
     }
     const spec = str(args, 'instrument');
+    const performance = bool(args, 'performance');
     if (spec) {
       if (track.kind === 'audio') throw new ToolError(`${track.name} is an audio track: it has no instrument`);
-      tp.instrument = await instrumentRef(ctx.api, spec);
+      tp.instrument = await onPlayer(ctx.api, await instrumentRef(ctx.api, spec), track.instrument, performance);
       done.push(`instrument ${describeInstrument(tp.instrument)}`);
+    } else if (performance !== undefined) {
+      if (performance === onPerformance(track))
+        throw new ToolError(`${track.name} is ${performance ? 'on' : 'off'} the Performance player already`);
+      const change = performanceSwitch(track, performance, await ctx.api.packs());
+      if ('reason' in change) throw new ToolError(change.reason);
+      Object.assign(tp, change.patch);
+      done.push(performance ? 'on the Performance player' : 'off the Performance player');
     }
     if (Object.keys(tp).length) ops.push({ op: 'updateTrack', track: track.id, patch: tp });
     const stackText = str(args, 'stack')?.trim();
@@ -446,7 +488,7 @@ export const trackSet: Tool = {
           ? `${track.name} is ${track.inactive ? 'inactive' : 'active'} already`
           : comment !== undefined
             ? `${track.name} has ${comment.trim() ? 'those comments' : 'no comments'} already`
-            : 'Say what to change: name, icon, color, volume, pan, mute, solo, armed, instrument, index, sends, output, warmth, stage, stack, inactive, freeze or comment',
+            : 'Say what to change: name, icon, color, volume, pan, mute, solo, armed, instrument, performance, index, sends, output, warmth, stage, stack, inactive, freeze or comment',
       );
     const label = `${track.name}: ${done.join(', ')}`;
     const lines: string[] = [];
@@ -971,7 +1013,7 @@ export const instruments: Tool = {
   name: 'instruments',
   kind: 'see',
   summary:
-    'What can play a track: the built-in synths by family (as "synth:NAME"), the user\'s own sounds ("Your sounds/NAME" for track_add\'s "sound"), every installed pack\'s instruments (as "pack/name", with title and category), and the installed plugin instruments (VST3, CLAP, Audio Unit, LV2) on the computers open studios reach, as "plugin:NAME" (played by HO[LO] Engine there; fx "params" and "window" reach their parameters and their own windows, where a sound is chosen in the plugin\'s browser). "search" narrows the list by words in names, titles, categories and descriptions (e.g. "cello", "pad", "drum"), and shows what each synth sounds like.',
+    'What can play a track: the built-in synths by family (as "synth:NAME"), the user\'s own sounds ("Your sounds/NAME" for track_add\'s "sound"), every installed pack\'s instruments (as "pack/name", with title and category; "(Performance)": it can be played as phrases, track_set "performance"), and the installed plugin instruments (VST3, CLAP, Audio Unit, LV2) on the computers open studios reach, as "plugin:NAME" (played by HO[LO] Engine there; fx "params" and "window" reach their parameters and their own windows, where a sound is chosen in the plugin\'s browser). "search" narrows the list by words in names, titles, categories and descriptions (e.g. "cello", "pad", "drum"), and shows what each synth sounds like.',
   args: [
     { name: 'search', type: 'string', describe: 'Words to look for, e.g. "strings" or "pizzicato"', maxLength: 60 },
   ],
@@ -1001,7 +1043,9 @@ export const instruments: Tool = {
           continue;
         }
         listed++;
-        lines.push(`    ${p.id}/${i.name}  ${i.title} [${i.category}]${i.kit ? ' (kit: kit_set)' : ''}`);
+        lines.push(
+          `    ${p.id}/${i.name}  ${i.title} [${i.category}]${i.kit ? ' (kit: kit_set)' : ''}${i.performance === 'sus' ? ' (Performance)' : ''}`,
+        );
       }
     }
     if (!packs.length) lines.push('  none');

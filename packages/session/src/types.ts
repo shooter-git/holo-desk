@@ -279,9 +279,11 @@ export interface ProjectOrigin {
 
 export type Instrument =
   /** `params`: its own knobs (samplerKnobs: each microphone's level, tune, decay), where they're moved. */
-  | { type: 'sampler'; pack: string; name: string; params?: Record<string, number> }
+  /** `play`: the Performance player's settings it had (performance-player.ts), kept while it's off it. */
+  | { type: 'sampler'; pack: string; name: string; params?: Record<string, number>; play?: PerformancePlay }
   | { type: 'synth'; preset: string; params?: Record<string, number> }
-  | { type: 'performance'; pack: string; name: string; play?: PerformancePlay }
+  /** On the Performance player. `params`: its sampler's own knobs, kept for when it's off it (its part doesn't take them). */
+  | { type: 'performance'; pack: string; name: string; play?: PerformancePlay; params?: Record<string, number> }
   | { type: 'glass'; line?: boolean; options?: Record<string, number> }
   /** One of the song's own audio files played from the keys (sample.ts). */
   | SampleInstrument
@@ -314,8 +316,13 @@ export interface PerformancePlay {
   slide?: number;
   lag?: number;
   shape?: { attack?: number; swell?: number; taper?: number };
-  /** Dynamics (a mod wheel, 0–1) through the song, for sustains: [tick, value], eased between points. */
+  /**
+   * Dynamics (a mod wheel, 0–1) through the song, for sustains: [tick, value], eased between points. The
+   * track's Dynamics lane (performance-player.ts).
+   */
   dyn?: [number, number][];
+  /** The Dynamics lane's mode, where it isn't Read: off, they're kept and not played. */
+  dynMode?: AutomationMode;
 }
 
 export interface Articulation {

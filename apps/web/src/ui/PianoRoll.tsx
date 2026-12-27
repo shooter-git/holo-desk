@@ -54,6 +54,7 @@ import {
   setArticulations,
   shapeTools,
   slurringKinds,
+  unheardSlur,
 } from '../app/note-shaping.ts';
 import { useKitMaps } from '../app/note-view.ts';
 import {
@@ -941,7 +942,9 @@ export function PianoRoll() {
     ];
     const legato = (): MenuEntry[] => [
       { heading: 'Legato' },
-      ...legatoShapes().map((sh): MenuEntry => ({ label: sh.name, onSelect: () => runShape(sh) })),
+      ...legatoShapes().map(
+        (sh): MenuEntry => ({ label: sh.name, hint: unheardSlur(sh, track), onSelect: () => runShape(sh) }),
+      ),
     ];
     const shape = (): MenuEntry[] => [
       { heading: 'Shape' },
@@ -1675,7 +1678,9 @@ export function PianoRollBar() {
   ];
   const legatoEntries = (): MenuEntry[] => [
     { heading: selectedNotes.length ? 'Legato' : 'Legato: all the notes' },
-    ...legatoShapes().map((sh): MenuEntry => ({ label: sh.name, onSelect: () => runShape(sh) })),
+    ...legatoShapes().map(
+      (sh): MenuEntry => ({ label: sh.name, hint: unheardSlur(sh, track), onSelect: () => runShape(sh) }),
+    ),
   ];
   const shapeEntries = (): MenuEntry[] => [
     { heading: selectedNotes.length ? 'Shape' : 'Shape: all the notes' },

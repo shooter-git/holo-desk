@@ -84,6 +84,7 @@ import {
   playedTimes,
   playMap,
   projectEnd,
+  soundingInstrument,
   type Track,
   tickToBarBeat,
   writtenAt,
@@ -730,6 +731,16 @@ export class AudioEngine {
     // (the mix the hand has moved so far goes first: the engine starts the hand from there)
     this.following.flush();
     this.post({ type: 'touch', num: id === 'master' ? 0 : this.numOf(id), param, on });
+  }
+
+  /**
+   * A hand on a Performance part's dynamics (the mod wheel, recording its Dynamics lane): heard at
+   * `value` (0 to 1) in place of the part's curve, until null. An engine that doesn't take it (an
+   * older HO[LO] Engine) plays the curve; the lane is recorded all the same.
+   */
+  dynamics(id: string, value: number | null): void {
+    if (this.remote && companion.snapshot().matches !== true) return;
+    this.post({ type: 'dynamics', num: this.numOf(id), value });
   }
 
   // ---- tracks this device leaves out ----
@@ -2740,7 +2751,8 @@ function partFrom(t: Track, project: Project): readonly unknown[] {
 }
 
 function partKey(t: Track, project: Project): string {
-  return JSON.stringify(partFrom(t, project));
+  // (a Dynamics lane's mode is only how the studio records over it: the same part)
+  return JSON.stringify(partFrom({ ...t, instrument: soundingInstrument(t.instrument) }, project));
 }
 
 /** A sample as floats (a copy, when it's 16-bit). */

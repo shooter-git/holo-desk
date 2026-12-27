@@ -48,6 +48,7 @@ export * from './notes-midi.ts';
 export * from './ops.ts';
 export * from './orbit-plugin.ts';
 export * from './palettes.ts';
+export * from './performance-player.ts';
 export * from './plugins.ts';
 export * from './prism.ts';
 export * from './realize.ts';

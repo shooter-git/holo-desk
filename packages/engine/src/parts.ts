@@ -2,7 +2,14 @@
  * Planned parts: tracks whose instrument plays a whole part at once (a Performance instrument, Glass),
  * planned where the song is compiled and handed to the audio thread as voices to start at their frames.
  */
-import type { Articulation, Note, PerformancePlay, Project, Track } from '@holo/session';
+import {
+  type Articulation,
+  type Note,
+  type PerformancePlay,
+  type Project,
+  soundingInstrument,
+  type Track,
+} from '@holo/session';
 import { cutGlassLine, type GlassLinePlan, type GlassPlan, planGlass, planGlassLine } from './glass.ts';
 import { type NotePlan, type PerfCurve, type PerfInstrument, type PerfNote, planPart } from './performance.ts';
 import type { TempoSegment } from './protocol.ts';
@@ -169,7 +176,8 @@ export function planTrack(
   perf?: PerformanceManifest,
   arts?: ReadonlyMap<string, PerformanceManifest>,
 ): PartPlans | null {
-  const inst = track.instrument;
+  // (dynamics switched off aren't played: each note is as hard as its velocity)
+  const inst = soundingInstrument(track.instrument);
   const items = partItems(track, segments, sr);
   const notes = items.map((o) => o.n);
   if (inst.type === 'glass') {

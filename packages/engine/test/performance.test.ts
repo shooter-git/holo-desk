@@ -146,3 +146,65 @@ describe('glass', () => {
     expect(peak).toBeLessThan(1);
   });
 });
+
+describe('a hand on a part’s dynamics', () => {
+  const dyn = { t: [0, 5], v: [0.3, 0.3] };
+  /** One held note's loudness (dBFS, rms) in tenths of a second, a hand put on and let go as it plays. */
+  function held(curve: typeof dyn | undefined, hand: (tenth: number, h: { on: boolean; value: number }) => void) {
+    const { inst, data } = instrument('sus');
+    const [p] = planPart(inst, [{ t: 0, d: 4, p: 60, v: 0.6 }], { seed: 4, dyn: curve, humanizeV: 0 }, SR);
+    if (!p) throw new Error('no plan');
+    const v = new PlanVoice(p, data[p.row.sample] as SampleData, SR);
+    const h = { on: false, value: 0 };
+    v.hand = h;
+    const step = SR / 10;
+    const L = new Float32Array(step * 36);
+    const R = new Float32Array(step * 36);
+    v.skip(Math.max(0, -p.at));
+    const out: number[] = [];
+    for (let k = 0; k < 36; k++) {
+      hand(k, h);
+      v.play(L, R, k * step, step);
+      let e = 0;
+      for (let i = k * step; i < (k + 1) * step; i++) e += (L[i] as number) ** 2;
+      out.push(10 * Math.log10(e / step + 1e-12));
+    }
+    return { out, L };
+  }
+  const level = (d: number) => -20 * (1 - d) ** 1.25;
+
+  it('is heard in place of the curve, and gives it back, without a step in the sound', () => {
+    const { out, L } = held(dyn, (k, h) => {
+      if (k === 10) Object.assign(h, { on: true, value: 0.9 });
+      if (k === 20) h.on = false;
+    });
+    const at = (k: number) => out[k] as number;
+    expect(at(15) - at(8)).toBeCloseTo(level(0.9) - level(0.3), 0);
+    expect(at(30) - at(8)).toBeCloseTo(0, 0);
+    // (a 261 Hz sine at full level moves less than this from a sample to the next: no click)
+    let jump = 0;
+    for (let i = 500; i < L.length - 1; i++) jump = Math.max(jump, Math.abs((L[i + 1] as number) - (L[i] as number)));
+    expect(jump).toBeLessThan(0.022);
+  });
+
+  it('is heard on a part with no curve too, each note from as hard as its velocity', () => {
+    const { out } = held(undefined, (k, h) => {
+      if (k === 10) Object.assign(h, { on: true, value: 0.2 });
+    });
+    expect((out[15] as number) - (out[8] as number)).toBeCloseTo(level(0.2) - level(0.6), 0);
+  });
+
+  it('changes nothing, to the bit, while no hand is on', () => {
+    for (const curve of [dyn, undefined]) {
+      const a = held(curve, () => {});
+      const { inst, data } = instrument('sus');
+      const [p] = planPart(inst, [{ t: 0, d: 4, p: 60, v: 0.6 }], { seed: 4, dyn: curve, humanizeV: 0 }, SR);
+      if (!p) throw new Error('no plan');
+      const L = new Float32Array(a.L.length);
+      const v = new PlanVoice(p, data[p.row.sample] as SampleData, SR);
+      v.skip(Math.max(0, -p.at));
+      v.play(L, new Float32Array(L.length), 0, L.length);
+      expect(Buffer.from(a.L.buffer).equals(Buffer.from(L.buffer))).toBe(true);
+    }
+  });
+});

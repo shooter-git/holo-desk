@@ -13590,17 +13590,12 @@ html:not([data-layout="desktop"]) .scan-tools {
 
 /* ======== the skins ======== */
 
-/* a machined panel: brushed paint, engraved cream lettering, four screws */
+/* a machined panel: brushed paint, engraved cream lettering */
 .plugin-window.skin-plate,
 .plugin-window.skin-cream,
 .plugin-window.skin-industrial {
-  --screw: #46433e 1.7px, #1b1a18 3.6px, rgba(0, 0, 0, 0.55) 4.4px, transparent 5px;
   border-radius: 11px;
   background:
-    radial-gradient(circle at 11px 11px, #a29e96 0 1.1px, var(--screw)),
-    radial-gradient(circle at calc(100% - 11px) 11px, #a29e96 0 1.1px, var(--screw)),
-    radial-gradient(circle at 11px calc(100% - 11px), #a29e96 0 1.1px, var(--screw)),
-    radial-gradient(circle at calc(100% - 11px) calc(100% - 11px), #a29e96 0 1.1px, var(--screw)),
     repeating-linear-gradient(90deg, rgba(255, 255, 255, 0.014) 0 1px, transparent 1px 3px),
     linear-gradient(180deg, var(--plate-hi) 0, var(--plate) 52px, var(--plate) 60%, var(--plate-lo) 100%);
   box-shadow:
@@ -13611,10 +13606,6 @@ html:not([data-layout="desktop"]) .scan-tools {
 /* a cream vintage panel: dark lettering, red lamps */
 .plugin-window.skin-cream {
   background:
-    radial-gradient(circle at 11px 11px, #8f8a80 0 1.1px, var(--screw)),
-    radial-gradient(circle at calc(100% - 11px) 11px, #8f8a80 0 1.1px, var(--screw)),
-    radial-gradient(circle at 11px calc(100% - 11px), #8f8a80 0 1.1px, var(--screw)),
-    radial-gradient(circle at calc(100% - 11px) calc(100% - 11px), #8f8a80 0 1.1px, var(--screw)),
     radial-gradient(140% 90% at 30% 0%, rgba(255, 255, 255, 0.35), transparent 60%),
     linear-gradient(180deg, var(--plate-hi), var(--plate) 40%, color-mix(in srgb, var(--plate) 88%, #6b5a3a));
 }
@@ -13629,10 +13620,6 @@ html:not([data-layout="desktop"]) .scan-tools {
 .plugin-window.skin-industrial {
   border-radius: 7px;
   background:
-    radial-gradient(circle at 11px 11px, #d8dde0 0 1.1px, var(--screw)),
-    radial-gradient(circle at calc(100% - 11px) 11px, #d8dde0 0 1.1px, var(--screw)),
-    radial-gradient(circle at 11px calc(100% - 11px), #d8dde0 0 1.1px, var(--screw)),
-    radial-gradient(circle at calc(100% - 11px) calc(100% - 11px), #d8dde0 0 1.1px, var(--screw)),
     repeating-radial-gradient(circle at 37% 61%, rgba(0, 0, 0, 0.035) 0 0.6px, transparent 0.6px 3px),
     linear-gradient(180deg, var(--plate-hi), var(--plate) 30%, var(--plate-lo) 140%);
 }
@@ -13873,29 +13860,24 @@ html:not([data-layout="desktop"]) .scan-tools {
   gap: 8px;
 }
 
-/* ======== materials: grain, brushed metal, wood, tolex, and real screws ======== */
+/* ======== materials: grain, brushed metal, wood and tolex ======== */
 :root {
   --tex-grain: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='3' stitchTiles='stitch'/%3E%3CfeColorMatrix values='1 0 0 0 0 1 0 0 0 0 1 0 0 0 0 0 0 0 0 .075'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
   --tex-brushed: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='400' height='200'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.003 .95' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='1 0 0 0 0 1 0 0 0 0 1 0 0 0 0 0 0 0 0 .16'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
   --tex-wood: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='300' height='300'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.012 .16' numOctaves='4' seed='3' stitchTiles='stitch'/%3E%3CfeColorMatrix values='.9 0 0 0 0 .55 0 0 0 0 .25 0 0 0 0 0 0 0 0 .34'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
   --tex-tolex: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='turbulence' baseFrequency='.55' numOctaves='3' stitchTiles='stitch'/%3E%3CfeColorMatrix values='1 0 0 0 0 1 0 0 0 0 1 0 0 0 0 0 0 0 0 .2'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
-  --screw-img: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14'%3E%3Cdefs%3E%3CradialGradient id='g' cx='.35' cy='.3' r='.85'%3E%3Cstop offset='0' stop-color='%23f4f3ef'/%3E%3Cstop offset='.5' stop-color='%23a7a59f'/%3E%3Cstop offset='1' stop-color='%23413f3b'/%3E%3C/radialGradient%3E%3C/defs%3E%3Ccircle cx='7' cy='7.7' r='5.7' fill='rgba(0,0,0,.5)'/%3E%3Ccircle cx='7' cy='7' r='5.4' fill='url(%23g)'/%3E%3Cpath d='M4.5 4.9 L9.5 9.1 M9.5 4.9 L4.5 9.1' stroke='%232a2826' stroke-width='1.35' stroke-linecap='round' opacity='.8'/%3E%3C/svg%3E");
-  --screws:
-    var(--screw-img) left 6px top 6px / 14px no-repeat, var(--screw-img) right 6px top 6px / 14px no-repeat,
-    var(--screw-img) left 6px bottom 6px / 14px no-repeat, var(--screw-img) right 6px bottom 6px / 14px no-repeat;
 }
 
 .plugin-window.skin-plate,
 .plugin-window.skin-industrial {
   background:
-    var(--screws), var(--tex-grain),
-    repeating-linear-gradient(90deg, rgba(255, 255, 255, 0.014) 0 1px, transparent 1px 3px),
+    var(--tex-grain), repeating-linear-gradient(90deg, rgba(255, 255, 255, 0.014) 0 1px, transparent 1px 3px),
     linear-gradient(180deg, var(--plate-hi) 0, var(--plate) 52px, var(--plate) 60%, var(--plate-lo) 100%);
 }
 
 .plugin-window.skin-cream {
   background:
-    var(--screws), var(--tex-grain), radial-gradient(140% 90% at 30% 0%, rgba(255, 255, 255, 0.35), transparent 60%),
+    var(--tex-grain), radial-gradient(140% 90% at 30% 0%, rgba(255, 255, 255, 0.35), transparent 60%),
     linear-gradient(180deg, var(--plate-hi), var(--plate) 40%, color-mix(in srgb, var(--plate) 88%, #6b5a3a));
 }
 

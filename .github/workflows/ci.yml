@@ -38,6 +38,30 @@ jobs:
       - name: Build the Docker image
         run: docker build -f deploy/Dockerfile -t holo-desk:ci .
 
+  # HO[LO] Packs' own check of every pack (its main branch's tools/check.mjs), run with this checkout. It
+  # takes this repository's modules by their paths, so one that moves, or a rule a pack no longer meets,
+  # shows on the pull request that does it, not in that repository's weekly run. Where a move is meant,
+  # HO[LO] Packs' check learns the new place first (CONTRIBUTING.md).
+  packs:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: shooter-git/holo-packs
+          ref: main
+          path: holo-packs
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Every pack in HO[LO] Packs, checked with this code
+        run: node holo-packs/tools/check.mjs
+        env:
+          HOLO_DESK: ${{ github.workspace }}
+
   # HO[LO] Engine's installed plugins, for real on each system: the native piece, the plugin helper and
   # HO[LO]'s own test plugins built there, then hosted, their windows opened and clicked
   # (apps/companion/test/hosting.test.ts). No third-party plugin is ever built, fetched or run.

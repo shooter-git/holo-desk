@@ -37,6 +37,10 @@ pnpm lint && pnpm typecheck && pnpm test
   `pnpm build && pnpm agent:check`: a request typed in a real browser, carried out by the real runner
   and tools with a stand-in for the harnesses, so it needs no sign-in (`docs/agent-harnesses.md`, "The
   stand-in harness"); CI runs it too. A behaviour it doesn't cover yet gets a scenario there.
+- [HO[LO] Packs](https://github.com/shooter-git/holo-packs) checks every pack with this repository's own
+  modules, by their paths, and CI runs that check here (`node ../holo-packs/tools/check.mjs`, with the two
+  checkouts side by side). If you move or rename something it uses, change its check first, to find it in
+  either place, then move it here.
 
 ## Releases
 

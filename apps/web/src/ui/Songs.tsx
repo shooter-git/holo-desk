@@ -54,6 +54,7 @@ import { agent, isOn, songSigns, useAgent } from '../app/agent.ts';
 import { api, type Creation, type CreationPiece, type ProjectRow } from '../app/api.ts';
 import { diskSize } from '../app/disk-size.ts';
 import { type ListedBounce, songBounces } from '../app/host-bounce.ts';
+import { isTouch } from '../app/layout.ts';
 import { type LinksList, loadLinks, onLinksChange, setSharing } from '../app/links.ts';
 import { shareWords } from '../app/shares.ts';
 import {
@@ -161,6 +162,26 @@ export function useSongBounces(id: string | null): [ListedBounce[], Change] {
   return [rows, setRows];
 }
 
+/** A song's new name kept, when there is one: whether it was. */
+async function saveName(r: ProjectRow, typed: string): Promise<boolean> {
+  const name = typed.trim();
+  return !!name && name !== r.title && (await renameSong(r.id, name));
+}
+
+/** A song's artist and album kept, when they've changed: whether they were (it's said when they couldn't be). */
+async function saveDetails(r: ProjectRow, artist: string, album: string): Promise<boolean> {
+  const tidy = (s: string) => s.trim().replace(/\s+/g, ' ') || null;
+  const next = { artist: tidy(artist), album: tidy(album) };
+  if (next.artist === r.artist && next.album === r.album) return false;
+  try {
+    await api.setDetails(r.id, next);
+    return true;
+  } catch (err) {
+    toast(err instanceof Error ? err.message : String(err), 'error');
+    return false;
+  }
+}
+
 export function SongGroups({
   rows,
   creations,
@@ -171,6 +192,8 @@ export function SongGroups({
   onExport,
   onComments,
   onLevels,
+  onRename,
+  onDetails,
 }: {
   rows: ProjectRow[] | null;
   creations: Creation[];
@@ -185,6 +208,9 @@ export function SongGroups({
   onComments: (song: { id: string; title: string }) => void;
   /** A group's or an album's Levels was pressed. */
   onLevels: (title: string, songs: { id: string; title: string }[]) => void;
+  /** On a touch screen, a song's Rename or its Artist and album was picked (with a mouse, its row asks). */
+  onRename: (song: ProjectRow) => void;
+  onDetails: (song: ProjectRow) => void;
 }) {
   const songComment = useApp((s) => s.project?.notes ?? '');
   // the linked computers: what this device may do about them, and those unlinked
@@ -223,22 +249,12 @@ export function SongGroups({
   const fold = (g: SongGroup) =>
     store.set((s) => ({ songFolds: { ...s.songFolds, [g.key]: !isFolded(g, s.songFolds) } }));
   const describe = async (r: ProjectRow) => {
-    const tidy = (s: string) => s.trim().replace(/\s+/g, ' ') || null;
-    const next = { artist: tidy(artist), album: tidy(album) };
     setDescribing(null);
-    if (next.artist === r.artist && next.album === r.album) return;
-    try {
-      await api.setDetails(r.id, next);
-      reload();
-    } catch (err) {
-      toast(err instanceof Error ? err.message : String(err), 'error');
-    }
+    if (await saveDetails(r, artist, album)) reload();
   };
   const rename = async (r: ProjectRow) => {
-    const name = newName.trim();
     setRenaming(null);
-    if (!name || name === r.title) return;
-    if (await renameSong(r.id, name)) reload();
+    if (await saveName(r, newName)) reload();
   };
   /** A creation's song to the bin: asked, in a dialog, whether its piece leaves the creation too. */
   const askBin = (r: ProjectRow) => {
@@ -262,6 +278,7 @@ export function SongGroups({
       icon: <Pencil size={14} />,
       onSelect: () => {
         setBinning(null);
+        if (isTouch()) return onRename(r);
         setDescribing(null);
         setNewName(r.title);
         setRenaming(r.id);
@@ -276,6 +293,7 @@ export function SongGroups({
             hint: [r.artist, r.album].filter(Boolean).join(' · ') || undefined,
             onSelect: () => {
               setBinning(null);
+              if (isTouch()) return onDetails(r);
               setRenaming(null);
               setArtist(r.artist ?? '');
               setAlbum(r.album ?? '');
@@ -699,18 +717,21 @@ function OpenSong({
 /**
  * A sheet over Songs (Export, New): up from the bottom on a phone, in the middle on a bigger screen.
  * The keyboard moves into it while it's up, and back to what opened it after; Escape, its X or a
- * press beside it puts it away, leaving Songs open.
+ * press beside it puts it away, leaving Songs open. One that's typed in (`typed`) is by the top of a
+ * touch screen instead, clear of its keyboard.
  */
 export function SongsSheet({
   label,
   title,
   className,
+  typed,
   onClose,
   children,
 }: {
   label?: string;
   title: string;
   className?: string;
+  typed?: boolean;
   onClose: () => void;
   children: ReactNode;
 }) {
@@ -722,7 +743,7 @@ export function SongsSheet({
       <div className="songs-sheet-scrim" onClick={onClose} />
       <div
         ref={box}
-        className={className ? `songs-sheet ${className}` : 'songs-sheet'}
+        className={['songs-sheet', typed && 'typed', className].filter(Boolean).join(' ')}
         role="dialog"
         aria-modal="true"
         aria-label={label ? `${label} ${title}` : title}
@@ -1038,7 +1059,7 @@ export function NewSongSheet({
     openBar();
   };
   return (
-    <SongsSheet title="New song" onClose={onClose}>
+    <SongsSheet title="New song" typed onClose={onClose}>
       <div className="hstack song-new-line">
         <input
           className="input song-new-name"
@@ -1112,6 +1133,107 @@ export function NewSongSheet({
   );
 }
 
+/** The keyboard into a sheet's first field as it opens, what's there selected (after the sheet has taken it). */
+function useFirstField() {
+  const field = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    field.current?.focus({ preventScroll: true });
+    field.current?.select();
+  }, []);
+  return field;
+}
+
+/**
+ * Rename, on a touch screen: a sheet of its own, the field as wide as it goes. (In the song's row, the
+ * phone's keyboard, or the bar iOS floats over it, would be over the field.)
+ */
+export function RenameSheet({ song, reload, onClose }: { song: ProjectRow; reload: () => void; onClose: () => void }) {
+  const [title, setTitle] = useState(song.title);
+  const field = useFirstField();
+  const save = async () => {
+    onClose();
+    if (await saveName(song, title)) reload();
+  };
+  return (
+    <SongsSheet label="Rename" title={song.title} typed onClose={onClose}>
+      <form
+        className="song-typed"
+        onSubmit={(e) => {
+          e.preventDefault();
+          void save();
+        }}
+      >
+        {/* (a title, not a name: an iPhone offers a contact's for a field that says name) */}
+        <input
+          ref={field}
+          className="input"
+          autoComplete="off"
+          enterKeyHint="done"
+          aria-label={`A new title for ${song.title}`}
+          value={title}
+          onChange={(e) => setTitle(e.target.value)}
+        />
+        <button type="submit" className="btn primary" disabled={!title.trim()}>
+          Rename
+        </button>
+      </form>
+    </SongsSheet>
+  );
+}
+
+/** Artist and album, on a touch screen: a sheet of its own, as RenameSheet is. */
+export function SongDetailsSheet({
+  song,
+  reload,
+  onClose,
+}: {
+  song: ProjectRow;
+  reload: () => void;
+  onClose: () => void;
+}) {
+  const [artist, setArtist] = useState(song.artist ?? '');
+  const [album, setAlbum] = useState(song.album ?? '');
+  const field = useFirstField();
+  const save = async () => {
+    onClose();
+    if (await saveDetails(song, artist, album)) reload();
+  };
+  return (
+    <SongsSheet label="Artist and album" title={song.title} typed onClose={onClose}>
+      <form
+        className="song-typed"
+        onSubmit={(e) => {
+          e.preventDefault();
+          void save();
+        }}
+      >
+        <input
+          ref={field}
+          className="input"
+          list="song-artists"
+          enterKeyHint="done"
+          placeholder="Artist"
+          aria-label={`Who ${song.title} is by`}
+          value={artist}
+          onChange={(e) => setArtist(e.target.value)}
+        />
+        <input
+          className="input"
+          list="song-albums"
+          enterKeyHint="done"
+          placeholder="Album"
+          aria-label={`The album ${song.title} is on`}
+          value={album}
+          onChange={(e) => setAlbum(e.target.value)}
+        />
+        <button type="submit" className="btn primary">
+          Save
+        </button>
+      </form>
+    </SongsSheet>
+  );
+}
+
 /**
  * A song's comments, in a sheet over Songs: kept when it's put away. The open song's are an undo step
  * here; another song's are read from the host and changed there (or by a studio that has it open).
@@ -1155,7 +1277,7 @@ export function SongCommentsSheet({ song, onClose }: { song: { id: string; title
     onClose();
   };
   return (
-    <SongsSheet label="Comments" title={song.title} onClose={close}>
+    <SongsSheet label="Comments" title={song.title} typed onClose={close}>
       <CommentsText
         label={`${song.title}: comments`}
         value={value ?? ''}

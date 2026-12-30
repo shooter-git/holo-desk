@@ -71,7 +71,15 @@ import { MidiControls } from './MidiControls.tsx';
 import { OtherDevices } from './OtherDevices.tsx';
 import { QrCode } from './QrCode.tsx';
 import { SendConflictDialog } from './SendConflict.tsx';
-import { ExportSheet, NewSongSheet, SongCommentsSheet, SongGroups, useSongBounces } from './Songs.tsx';
+import {
+  ExportSheet,
+  NewSongSheet,
+  RenameSheet,
+  SongCommentsSheet,
+  SongDetailsSheet,
+  SongGroups,
+  useSongBounces,
+} from './Songs.tsx';
 import { StemsDialog } from './Stems.tsx';
 import { Explained, Fold, Folded, PageLabel, Section, useFolded } from './settings-parts.tsx';
 import { pageName, SETTINGS_GROUPS, SETTINGS_TABS, tabForKey, tabOf } from './settings-tabs.ts';
@@ -167,13 +175,15 @@ function ProjectsDialog() {
   const current = useApp((s) => s.project);
   const [rows, setRows] = useState<ProjectRow[] | null>(null);
   const [creations, setCreations] = useState<Creation[]>([]);
-  // the sheet over the songs: the open song's Export, New (a new song, an import), a song's Comments, or
-  // the levels of songs that belong together
+  // the sheet over the songs: the open song's Export, New (a new song, an import), a song's Comments, the
+  // levels of songs that belong together, or on a touch screen a song's Rename or its artist and album
   const [sheet, setSheet] = useState<
     | 'export'
     | 'new'
     | { comments: { id: string; title: string } }
     | { levels: { title: string; songs: { id: string; title: string }[] } }
+    | { rename: ProjectRow }
+    | { details: ProjectRow }
     | null
   >(null);
   const [bounces, setBounces] = useSongBounces(current?.id ?? null);
@@ -221,6 +231,10 @@ function ProjectsDialog() {
             current={current?.id ?? null}
             onClose={close}
           />
+        ) : typeof sheet === 'object' && sheet && 'rename' in sheet ? (
+          <RenameSheet song={sheet.rename} reload={load} onClose={close} />
+        ) : typeof sheet === 'object' && sheet && 'details' in sheet ? (
+          <SongDetailsSheet song={sheet.details} reload={load} onClose={close} />
         ) : typeof sheet === 'object' && sheet ? (
           <SongCommentsSheet song={sheet.comments} onClose={close} />
         ) : sheet === 'new' ? (
@@ -267,6 +281,8 @@ function ProjectsDialog() {
         onExport={() => setSheet('export')}
         onComments={(song) => setSheet({ comments: song })}
         onLevels={(title, songs) => setSheet({ levels: { title, songs } })}
+        onRename={(song) => setSheet({ rename: song })}
+        onDetails={(song) => setSheet({ details: song })}
       />
     </Dialog>
   );

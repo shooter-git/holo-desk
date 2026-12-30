@@ -48,6 +48,8 @@
 //     bin (whether its piece leaves the experience too) isn't whole, or Keep doesn't bring Songs back; or the
 //     open song, an experience's whose piece changed there, doesn't say so, or its menu lacks Get its copy
 //     from it (named, its title being as long as a menu item names);
+//   - a song's Rename or its Artist and album, or Songs' New, isn't whole; or, on a touch screen, a field of
+//     it, or Rename's or Save's button, is where the keyboard comes up (or the bar iOS floats over it);
 //   - the Arrangement, Chords and Tempo lanes, switched on in Settings › View, cut a control off or don't go
 //     when switched off again;
 //   - the Mixer, the Piano Roll or the Score on its own (F, or the button at the end of its bar) doesn't
@@ -1545,6 +1547,32 @@ function takeNoticeFits() {
 }
 
 /**
+ * What's typed in over Songs (New, Rename, Artist and album): on a touch screen a sheet by the top, its
+ * fields (and Rename's or Save's button) above where a keyboard and the bar iOS floats over it start. No
+ * browser here has a keyboard to bring up, so where it starts is reckoned: 57% down an upright screen (as
+ * on an iPhone 852 px tall), higher on a short one, 38% down one on its side. Each field has room to type.
+ */
+function typedClear() {
+  const touch = matchMedia('(pointer: coarse)').matches;
+  const form = document.querySelector(touch ? '.songs-sheet.typed' : '.songs-sheet.typed, .list-item.renaming');
+  if (!form) return ['what’s typed in isn’t open (on a touch screen, in a sheet of its own)'];
+  const out = [];
+  const fields = [...form.querySelectorAll('input.input')];
+  if (!fields.length) out.push('there’s no field to type in');
+  for (const f of fields)
+    if (f.getBoundingClientRect().width < 120) out.push(`“${f.getAttribute('aria-label')}” has no room to be typed`);
+  if (!touch) return out;
+  const upright = innerHeight >= innerWidth;
+  const line = innerHeight * (upright ? (innerHeight < 600 ? 0.46 : 0.57) : 0.38);
+  for (const el of [...fields, ...form.querySelectorAll('.song-typed .btn')]) {
+    const r = el.getBoundingClientRect();
+    if (r.top < 0 || r.bottom > line)
+      out.push(`“${el.getAttribute('aria-label') ?? el.textContent}” is where the keyboard comes up`);
+  }
+  return out;
+}
+
+/**
  * Songs › New with the agent on: the name and, at its end, the mic that starts the song by voice, level
  * on one line inside the sheet, the mic a button to press (a mouse's 26 px, a finger's 32 at least), the
  * name with room to type.
@@ -1951,6 +1979,7 @@ const BAR_FITS = () => {
 };
 
 const CHECKS = {
+  typedClear,
   linkedFits,
   bounceFormatsFit,
   cyclePanelFits,
@@ -3731,7 +3760,27 @@ function views(page, layout, finger) {
         await press(page.locator('.songs-sheet').getByRole('button', { name: 'Close' }));
         await page.keyboard.press('Escape');
       },
+      ['typedClear'],
     ],
+    // a song's Rename, and its Artist and album: in its row with a mouse, in a sheet by the top on a touch screen
+    ...['Rename', 'Artist and album'].map((item) => [
+      `Songs › ${item}`,
+      async () => {
+        await press(control(page, 'Songs'));
+        await press(page.locator('.dialog.songs .song-more').first());
+        await press(page.locator('.menu .item', { hasText: item }));
+        const field = page.locator(finger ? '.songs-sheet.typed .input' : '.list-item.renaming .input').first();
+        await field.waitFor();
+        if (!(await field.evaluate((el) => el === document.activeElement)))
+          throw new Error('the field doesn’t have the keyboard as it opens');
+      },
+      async () => {
+        await page.keyboard.press('Escape');
+        await page.locator('.songs-sheet, .list-item.renaming').waitFor({ state: 'detached' });
+        await page.keyboard.press('Escape');
+      },
+      ['typedClear'],
+    ]),
     // the open song's Export: its audio and files, and its bounces kept on the host, all of them, one's
     // delete asked: the question whole, and Keep bringing it back
     [

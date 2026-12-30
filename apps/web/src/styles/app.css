@@ -10905,6 +10905,57 @@ html[data-layout^="phone"] .view-item kbd {
   }
 }
 
+/* a sheet that's typed in (New, Rename, Artist and album, Comments), on a touch screen: by the top of it,
+   where neither the keyboard nor the bar iOS floats over it reaches. (A place of its own, not one
+   measured from the keyboard: iOS scrolls a field to under that bar and leaves it there, and can go on
+   saying a keyboard's height after it has gone) */
+@media (pointer: coarse) {
+  .songs-sheet.typed {
+    top: calc(var(--safe-top) + 8px);
+    bottom: auto;
+    left: 50%;
+    width: min(460px, calc(100% - 16px));
+    max-height: calc(100dvh - var(--safe-top) - var(--safe-bottom) - 16px);
+    padding-bottom: 14px;
+    border-bottom: 1px solid var(--line-2);
+    border-radius: var(--radius-l);
+    transform: translateX(-50%);
+    animation-name: fade;
+  }
+}
+
+/* Rename's field, or Artist and album's: each the sheet's width, the button under them; side by side
+   where there's the width (a phone on its side has little height over its keyboard) */
+.song-typed {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.song-typed .input {
+  flex: 1 1 100%;
+  min-width: 0;
+}
+
+.song-typed .btn {
+  flex: 1 1 auto;
+}
+
+@media (min-width: 500px) {
+  .song-typed {
+    flex-wrap: nowrap;
+  }
+
+  .song-typed .input {
+    flex: 1 1 0;
+  }
+
+  .song-typed .btn {
+    flex: none;
+  }
+}
+
 .songs-sheet-head {
   display: flex;
   align-items: center;

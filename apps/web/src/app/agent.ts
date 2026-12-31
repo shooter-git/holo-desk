@@ -40,7 +40,13 @@ export interface HarnessInfo {
    * of its requests (Claude Code says it only with a request). None for one that doesn't report it (Cursor).
    */
   limits?: HarnessLimits;
-  update?: { available: boolean; latest?: string };
+  /**
+   * `held`: HO[LO]'s own check found it doesn't work with this HO[LO], so it isn't offered (`holo`: a newer
+   * HO[LO] works with it; `wait`: none does yet). `untried`: too new to have been tried.
+   */
+  update?: { available: boolean; latest?: string; held?: 'holo' | 'wait'; untried?: boolean };
+  /** The version installed was found not to work with this HO[LO] (as `update.held`). */
+  broken?: 'holo' | 'wait';
   /** It can be limited to HO[LO]'s tools; when not, it can't be used, and `reason` says why. */
   sealed: boolean;
   /**

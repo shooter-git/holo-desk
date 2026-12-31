@@ -23,6 +23,7 @@ import {
   type RunUsage,
   usedUp,
 } from '../limits.ts';
+import { CHECKS_URL, type HarnessChecks, holoVersion, parseChecks, worksWith } from './checks.ts';
 import { harnessEnv } from './env.ts';
 import {
   candidates,
@@ -45,6 +46,7 @@ import type {
   HarnessEvent,
   HarnessId,
   HarnessInfo,
+  HarnessUpdate,
   Job,
   Run,
   RunEvent,
@@ -259,7 +261,14 @@ export interface AdapterOptions {
    * the tests that replay recorded streams, which never call it, turn it off).
    */
   askToFinish?: boolean;
+  /** What HO[LO]'s daily check found (one reader for every harness: `checksReader`); none, nothing is known. */
+  checks?: ChecksReader;
+  /** This HO[LO]'s version (its own, when not given). */
+  holo?: string;
 }
+
+/** Reads what HO[LO]'s daily check found of the harnesses' versions; `fresh` asks again. Null: not known. */
+export type ChecksReader = (fresh?: boolean) => Promise<HarnessChecks | null>;
 
 /** What a seal check found. */
 export interface Sealed {
@@ -339,6 +348,43 @@ export function remember(root: string): {
         // only a cache
       }
     },
+  };
+}
+
+const CHECKS_TTL = HOUR;
+/** How long the last one read still counts when it can't be read again. */
+const CHECKS_KEPT = 14 * 24 * HOUR;
+/** How long after a read that failed it isn't tried again. */
+const CHECKS_QUIET = 5 * 60_000;
+
+/** The reader of the public record (checks.ts), kept in the runner's notes for an hour. */
+export function checksReader(o: Pick<AdapterOptions, 'root' | 'fetchText' | 'now'>): ChecksReader {
+  const memory = remember(o.root);
+  const now = o.now ?? Date.now;
+  const fetchText = o.fetchText ?? defaultFetchText;
+  let asking: Promise<HarnessChecks | null> | null = null;
+  let failed = Number.NEGATIVE_INFINITY;
+  return (fresh = false) => {
+    const kept = memory.get<{ at: number; text: string }>('checks');
+    const age = kept ? now() - kept.at : Number.POSITIVE_INFINITY;
+    const last = () => (kept && age < CHECKS_KEPT ? parseChecks(kept.text) : null);
+    if (!fresh && (age < CHECKS_TTL || now() - failed < CHECKS_QUIET)) return Promise.resolve(last());
+    // (a look asks for every harness at once: one read serves them)
+    asking ??= fetchText(CHECKS_URL)
+      .then((text) => {
+        const checks = parseChecks(text);
+        if (!checks) throw new Error('not a record this HO[LO] reads');
+        memory.set('checks', { at: now(), text });
+        return checks;
+      })
+      .catch(() => {
+        failed = now();
+        return last();
+      })
+      .finally(() => {
+        asking = null;
+      });
+    return asking;
   };
 }
 
@@ -552,6 +598,7 @@ export function defineHarness(spec: Spec, o: AdapterOptions): Harness {
     return { command: spec.installer, missing };
   };
   const memory = remember(o.root);
+  const holo = o.holo ?? holoVersion();
   const runLimit = o.runLimitMs ?? 60 * 60_000;
   const askToFinish = o.askToFinish ?? true;
   let known: { bin: Binary; version: string | null } | null = null;
@@ -676,11 +723,17 @@ export function defineHarness(spec: Spec, o: AdapterOptions): Harness {
     return context(where.binary, version);
   }
 
-  async function checkUpdate(ctx: Context): Promise<{ available: boolean; latest?: string } | null> {
+  /** Whether one of its versions works with this HO[LO], as the daily check found; null when nothing's known. */
+  async function works(version: string, fresh = false): Promise<ReturnType<typeof worksWith> | null> {
+    const found = (await o.checks?.(fresh).catch(() => null))?.[spec.id];
+    return found && holo ? worksWith(found[version], holo) : null;
+  }
+
+  async function checkUpdate(ctx: Context, fresh = false): Promise<HarnessUpdate | null> {
     if (!ctx.version) return null;
     const key = `update:${spec.id}`;
     const cached = memory.get<{ latest: string; available?: boolean; version: string; at: number }>(key);
-    let latest = cached && now() - cached.at < UPDATE_TTL && cached.version === ctx.version ? cached : null;
+    let latest = !fresh && cached && now() - cached.at < UPDATE_TTL && cached.version === ctx.version ? cached : null;
     if (!latest) {
       try {
         const found = await spec.latest(ctx);
@@ -692,7 +745,12 @@ export function defineHarness(spec: Spec, o: AdapterOptions): Harness {
       }
     }
     const available = latest.available ?? newer(latest.latest, ctx.version);
-    return { available, latest: latest.latest };
+    const update: HarnessUpdate = { available, latest: latest.latest };
+    if (!available) return update;
+    const known = await works(latest.latest, fresh);
+    if (known === 'holo' || known === 'wait') update.held = known;
+    else if (known === 'untried') update.untried = true;
+    return update;
   }
 
   /** Relay a long command's lines (a sign-in, an update, an installer) until it ends or runs out of time. */
@@ -782,7 +840,7 @@ export function defineHarness(spec: Spec, o: AdapterOptions): Harness {
         // (the limits are asked first: a harness that answers a whole look in one go starts it here,
         // and what's asked below shares it)
         const limitsRead = spec.limits ? spec.limits(ctx).catch(() => null) : null;
-        const [auth, sealed, models, efforts, update, given, read] = await Promise.all([
+        const [auth, sealed, models, efforts, update, given, read, here] = await Promise.all([
           spec.auth(ctx).catch(() => null),
           spec.sealed(ctx).catch(
             (err: unknown): Sealed => ({
@@ -795,6 +853,7 @@ export function defineHarness(spec: Spec, o: AdapterOptions): Harness {
           checkUpdate(ctx),
           spec.defaults ? spec.defaults(ctx).catch(() => null) : null,
           limitsRead,
+          ctx.version ? works(ctx.version) : null,
         ]);
         if (auth) {
           info.signedIn = auth.signedIn;
@@ -837,6 +896,7 @@ export function defineHarness(spec: Spec, o: AdapterOptions): Harness {
         Object.assign(info, defaults());
         if (spec.mustChoose) info.mustChoose = true;
         if (update) info.update = update;
+        if (here === 'holo' || here === 'wait') info.broken = here;
         return info;
       } catch (err) {
         return { ...base, reason: err instanceof Error ? err.message : String(err) };
@@ -909,6 +969,14 @@ export function defineHarness(spec: Spec, o: AdapterOptions): Harness {
     async update(onLine) {
       const ctx = await found();
       if (!ctx) throw new Error(`${spec.name} isn’t installed on this computer`);
+      // looked up again as it's asked for: its updater installs the newest there is now
+      const next = await checkUpdate(ctx, true);
+      if (next?.held)
+        throw new Error(
+          next.held === 'holo'
+            ? `${spec.name} ${next.latest} needs a newer HO[LO]: update HO[LO] first`
+            : `${spec.name} ${next.latest} doesn’t work with HO[LO] yet`,
+        );
       const { ok, tail } = await relay(
         ctx.bin,
         spec.updateArgs,

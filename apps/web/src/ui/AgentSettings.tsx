@@ -557,12 +557,15 @@ function HarnessRow({
 }) {
   const event = useAgent((a) => a.harness[h.id]);
   const now = useMinute();
-  const [confirm, setConfirm] = useState<null | 'update' | 'install'>(null);
+  const [asking, setConfirm] = useState<null | 'update' | 'install'>(null);
   const [code, setCode] = useState('');
   const [error, setError] = useState('');
   // folded until it's opened
   const [asked, setAsked] = useState(false);
   const v = harnessRow(h, event, current);
+  // what Update can install now; its question goes with it (one found not to work while it was asked)
+  const newer = v.update && v.update !== 'up-to-date' && !v.update.held ? v.update : null;
+  const confirm = asking === 'update' && !newer ? null : asking;
   const u = usageView(h, { now, current, chosen, runs, ...(usage ? { usage } : {}) });
   const open = h.found && asked;
   const uses = usesOf(h, auths);
@@ -613,15 +616,15 @@ function HarnessRow({
               Sign in
             </button>
           )}
-          {v.update && v.update !== 'up-to-date' && (
+          {newer && (
             <button
               type="button"
               className="btn"
-              aria-label={`Update ${h.name} to ${v.update.latest}`}
-              disabled={v.update.busy || confirm !== null}
+              aria-label={`Update ${h.name} to ${newer.latest}`}
+              disabled={newer.busy || confirm !== null}
               onClick={() => setConfirm('update')}
             >
-              {v.update.busy ? 'Updating…' : 'Update'}
+              {newer.busy ? 'Updating…' : 'Update'}
             </button>
           )}
         </span>
@@ -677,14 +680,15 @@ function HarnessRow({
           </button>
         </div>
       )}
-      {confirm === 'update' && v.update && v.update !== 'up-to-date' && (
+      {confirm === 'update' && newer && (
         <div
           className="harness-under harness-ask hstack agent-confirm"
           role="alertdialog"
           aria-label={`Update ${h.name}?`}
         >
           <span className="grow">
-            This updates the {h.name} your terminal uses too, to {v.update.latest}.
+            This updates the {h.name} your terminal uses too, to {newer.latest}.
+            {newer.untried && ' It’s new: HO[LO] hasn’t been tried with it yet.'}
           </span>
           <button
             type="button"

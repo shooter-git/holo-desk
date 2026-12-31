@@ -1038,6 +1038,22 @@ describe('harnesses', () => {
     expect(await look()).toBe(0);
   });
 
+  it('keeps why an update waits, only for one that’s out, and a version that doesn’t work', () => {
+    const one = (id: string, more: Record<string, unknown>) => ({ id, name: id, found: true, sealed: true, ...more });
+    const [codex, claude, cursor, antigravity] = parseHarnesses([
+      one('codex', { update: { available: true, latest: '0.181.0', held: 'wait', untried: true }, broken: 'holo' }),
+      one('claude', { update: { available: true, latest: '2.1.360', held: '<b>', untried: true }, broken: 'yes' }),
+      one('cursor', { update: { available: false, held: 'holo', untried: true } }),
+      one('antigravity', { found: false, broken: 'wait' }),
+    ]);
+    expect(codex).toMatchObject({ update: { available: true, latest: '0.181.0', held: 'wait' }, broken: 'holo' });
+    expect(codex?.update).not.toHaveProperty('untried');
+    expect(claude?.update).toEqual({ available: true, latest: '2.1.360', untried: true });
+    expect(claude).not.toHaveProperty('broken');
+    expect(cursor?.update).toEqual({ available: false });
+    expect(antigravity).not.toHaveProperty('broken');
+  });
+
   it('keeps what a runner says of a harness as it should be: its computer, an installer only for one not found, a seal not yet checked', () => {
     const [codex, claude, cursor] = parseHarnesses([
       {

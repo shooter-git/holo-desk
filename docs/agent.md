@@ -296,6 +296,12 @@ step. That isn't an agent route.
   `claude update` installs. Codex's is
   npm's `latest`; Cursor's is what `cursor-agent about` says; Antigravity's is the manifest its installer
   reads.
+- `update.held` and `broken` say a version doesn't work with this HO[LO], by HO[LO]'s own check of every new one
+  ([Checked before users update](agent-harnesses.md#checked-before-users-update)): `update.held` the newest one
+  out, `broken` the one installed. Each is `holo` when a newer HO[LO] works with it, `wait` when none does yet.
+  `update.untried` says the newest is too new to have been checked. The runner reads the check's public record at
+  most hourly, and again when Update is asked for: a held one isn't installed, whatever asked. A runner that can't
+  read it goes by the last it read for two weeks, then says none of these, and Update works as without it.
 - `modelEfforts` gives each model's efforts when the models don't all take the same (Antigravity, Codex):
   a model listed with none takes none (its effort comes with it). The Effort picker offers the efforts
   of the model a run uses, "Requests use" says only what that model takes, and choosing a model clears
@@ -320,7 +326,11 @@ its name, and at its end the one thing that matters while it's folded (`brief` i
 the limit that counts with a small bar, else its plan, or **Signed out** or **Not installed**), what
 can be done about it (**Install**, **Sign in**, **Update**), and an arrow that opens it. Opened (the
 one in use starts so), a row says its states in a line under its name (its version, **Signed in** or
-**Signed out**, **Up to date** or "*x.y* is out") and its usage in full (below). On a phone a folded
+**Signed out**, **Up to date** or "*x.y* is out") and its usage in full (below). A newer version found not to
+work with this HO[LO] has no **Update**: the line says "*x.y* doesn't work with HO[LO] yet", or "needs a newer
+HO[LO]". One too new to have been checked is offered, and the question Update asks says so. When it's the version
+installed that doesn't work (Claude Code and Antigravity update themselves), a note under the line says what to do;
+the harness can still be picked. On a phone a folded
 line says what's left in words alone, and one with a button shows the button alone. A question, a
 sign-in, an update or an install under way, and why a harness can't be used yet, show under its line
 whether it's opened or not. Through a harness's whole life:

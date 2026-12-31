@@ -155,7 +155,13 @@ export interface HarnessInfo {
   plan?: string;
   /** What the account has left, as its vendor reports it (`@holo/agent/limits`), when the harness says. */
   limits?: HarnessLimits;
-  update?: { available: boolean; latest?: string };
+  /**
+   * `held`: it was found not to work with this HO[LO], so it isn't installed from here (`holo`: a newer HO[LO]
+   * works with it; `wait`: none does yet). `untried`: too new to have been tried.
+   */
+  update?: { available: boolean; latest?: string; held?: 'holo' | 'wait'; untried?: boolean };
+  /** The version installed was found not to work with this HO[LO]. */
+  broken?: 'holo' | 'wait';
   sealed: boolean;
   /** Its seal couldn't be checked yet: it asks for its sign-in first (it's signed out). */
   sealUnknown?: boolean;
@@ -3560,6 +3566,9 @@ export function briefWarnings(brief: string): BriefWarning[] {
 const str = (v: unknown, max: number): string | undefined =>
   typeof v === 'string' && v.length > 0 ? oneLine(v, max) : undefined;
 
+/** Why one of a harness's versions waits: for a newer HO[LO], or for one that isn't out yet. */
+const HELD = new Set<unknown>(['holo', 'wait']);
+
 /** The harnesses a runner reports, checked: what's not as it should be is left out. */
 export function parseHarnesses(list: unknown): HarnessInfo[] {
   if (!Array.isArray(list)) return [];
@@ -3592,7 +3601,10 @@ export function parseHarnesses(list: unknown): HarnessInfo[] {
       const u = h.update as Record<string, unknown>;
       const latest = str(u.latest, 80);
       info.update = { available: u.available === true, ...(latest ? { latest } : {}) };
+      if (info.update.available && HELD.has(u.held)) info.update.held = u.held as 'holo' | 'wait';
+      else if (info.update.available && u.untried === true) info.update.untried = true;
     }
+    if (info.found && HELD.has(h.broken)) info.broken = h.broken as 'holo' | 'wait';
     const reason = str(h.reason, 300);
     if (reason) info.reason = reason;
     // a key's last four characters, and nothing else of it (Cursor takes none)

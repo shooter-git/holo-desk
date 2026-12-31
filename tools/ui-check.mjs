@@ -2388,7 +2388,8 @@ function conversation(doc, id, running, newest, own = false) {
 /**
  * The four harnesses as a host might have them, for Settings › Agent: Claude Code with its week nearly
  * used and a five-hour limit that has started again since it was read, Codex with its week used up,
- * Cursor (which reports no limits), and Antigravity, whose limits go by groups of models, in use.
+ * Cursor (which reports no limits; its version doesn't work with this HO[LO], nor does the next one), and
+ * Antigravity, whose limits go by groups of models, in use.
  */
 function harnesses(now) {
   const hour = 3_600_000;
@@ -2438,6 +2439,8 @@ function harnesses(now) {
       models: ['auto'],
       efforts: [],
       defaultModel: 'auto',
+      update: { available: true, latest: '2026.12.29-c9d2c23', held: 'wait' },
+      broken: 'wait',
     }),
     one('antigravity', 'Antigravity', '1.5.18', {
       models: ['gemini-4-neon', 'claude-opus-5-5'],

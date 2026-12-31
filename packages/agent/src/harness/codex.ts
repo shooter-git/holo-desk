@@ -5,10 +5,11 @@
  * `-c` (its job token stays in the workspace file: `-c` values show in `ps`). The agent's instructions
  * are the workspace's AGENTS.md; project_root_markers=[] keeps Codex from reading any above it.
  *
- * Tripwire: only `agent_message`, `reasoning`, `todo_list` (and `error`) items and HO[LO]'s
- * `mcp_tool_call`s may appear; a refused non-MCP attempt shows only on stderr, as a tool router
- * error, which stops the run too. Whether a version can be sealed at all is checked once per version
- * with `codex debug prompt-input`, which lists the model's tools without calling a model.
+ * Tripwire: only `agent_message`, `reasoning`, `todo_list` (and `error`) items, HO[LO]'s
+ * `mcp_tool_call`s and calls of the tools the seal allows may appear; a refused non-MCP attempt shows
+ * on stderr, as a tool router error, which stops the run too. Whether a version can be sealed at all is
+ * checked once per version with `codex debug prompt-input`, which lists the model's tools without calling
+ * a model.
  */
 import { createHash } from 'node:crypto';
 import { join } from 'node:path';
@@ -85,13 +86,9 @@ const TOP_TOOLS = new Set([
   'request_user_input_async',
   'send_message_to_user_async',
 ]);
-const NESTED_TOOLS = new Set([
-  'apply_patch',
-  'clock__curr_time',
-  'list_mcp_resources',
-  'list_mcp_resource_templates',
-  'read_mcp_resource',
-]);
+/** They ask the MCP servers a run has, which is HO[LO]'s alone. A stream says them as calls of a server `codex`. */
+const RESOURCE_TOOLS = new Set(['list_mcp_resources', 'list_mcp_resource_templates', 'read_mcp_resource']);
+const NESTED_TOOLS = new Set(['apply_patch', 'clock__curr_time', ...RESOURCE_TOOLS]);
 
 /** "ultra" delegates to sub-agents, which a sealed run doesn't have. */
 const NOT_OFFERED = new Set(['ultra']);
@@ -171,12 +168,19 @@ export function codexReader(): Reader {
         case 'item.completed': {
           const item = isObject(e.item) ? e.item : {};
           const type = String(item.type ?? '');
+          const tool = String(item.tool ?? '');
           if (type === 'mcp_tool_call') {
+            if (item.server === 'codex' && RESOURCE_TOOLS.has(tool)) break;
             if (item.server !== 'holo') {
               out.push({ kind: 'trip', why: `Codex called a tool of another server (${String(item.server)})` });
               break;
             }
-            if (e.type === 'item.started') out.push({ kind: 'tool', name: String(item.tool ?? '') });
+            if (e.type === 'item.started') out.push({ kind: 'tool', name: tool });
+          } else if (type === 'tool_call') {
+            // from 0.178, a call with no item of its own, by its tool's name alone: code mode's `exec`, which every
+            // run's calls of HO[LO]'s tools go through, among them
+            if (!TOP_TOOLS.has(tool))
+              out.push({ kind: 'trip', why: `Codex used something other than HO[LO]’s tools (${tool || type})` });
           } else if (!ITEMS.has(type)) {
             out.push({ kind: 'trip', why: `Codex used something other than HO[LO]’s tools (${type || 'unknown'})` });
           } else if (type === 'agent_message' && e.type === 'item.completed' && typeof item.text === 'string') {

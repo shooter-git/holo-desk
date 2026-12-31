@@ -505,6 +505,49 @@ sleep 300`,
     );
   });
 
+  it('lets code mode’s own calls through, which Codex says from 0.178 (recorded from 0.180.0)', async () => {
+    const calls = fixtureEvents('codex-code-mode').flatMap((e) => {
+      const item = e.item as { type?: string; tool?: string } | undefined;
+      return item?.type === 'tool_call' ? [item.tool] : [];
+    });
+    expect(new Set(calls)).toEqual(new Set(['exec', 'wait']));
+    const r = codexReader();
+    expect(fixtureEvents('codex-code-mode').flatMap((e) => r.event(e))).toEqual([
+      { kind: 'session', id: expect.any(String) },
+      { kind: 'tool', name: 'echo' },
+      { kind: 'tool', name: 'slow' },
+      { kind: 'text', text: 'All done.' },
+      { kind: 'usage', usage: { input: 500, cached: 0, output: 50 } },
+      { kind: 'ended' },
+    ]);
+    s = sandbox();
+    const events = await runToEnd(fake({ run: replay('codex-code-mode') }), job(s));
+    expect(events.at(-1)).toMatchObject({ type: 'done', reply: 'All done.' });
+  });
+
+  it('stops at any other call said by its tool’s name, whichever event says it', () => {
+    for (const tool of ['shell', 'local_shell', 'exec_command', 'view_image', 'image_generation', 'tool_search'])
+      for (const type of ['item.started', 'item.completed'])
+        expect(codexReader().event({ type, item: { id: 'item_0', type: 'tool_call', tool } }), tool).toEqual([
+          { kind: 'trip', why: `Codex used something other than HO[LO]’s tools (${tool})` },
+        ]);
+    expect(codexReader().event({ type: 'item.started', item: { id: 'item_0', type: 'tool_call' } })).toEqual([
+      { kind: 'trip', why: 'Codex used something other than HO[LO]’s tools (tool_call)' },
+    ]);
+  });
+
+  it('lets it look for MCP resources, as the seal does: calls of a server “codex”, and only those', () => {
+    const call = (server: string, tool: string) =>
+      codexReader().event({ type: 'item.started', item: { id: 'item_0', type: 'mcp_tool_call', server, tool } });
+    for (const tool of ['list_mcp_resources', 'list_mcp_resource_templates', 'read_mcp_resource']) {
+      expect(call('codex', tool), tool).toEqual([]);
+      expect(call('other', tool), tool).toEqual([
+        { kind: 'trip', why: 'Codex called a tool of another server (other)' },
+      ]);
+    }
+    expect(call('codex', 'exec')).toEqual([{ kind: 'trip', why: 'Codex called a tool of another server (codex)' }]);
+  });
+
   it('says why a run failed', async () => {
     s = sandbox();
     const h = fake({

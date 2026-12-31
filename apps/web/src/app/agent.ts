@@ -150,7 +150,7 @@ export function runnerProblem(runner: AgentInfo['runner'] | undefined): string |
     return `${it} can’t read HO[LO]’s runner key: run it from the checkout whose data folder HO[LO] uses (or give it HOLO_RUNNER_KEY).`;
   if (state === 'wrong-key')
     return `${it} has another HO[LO]’s runner key: point its HOLO_DATA_DIR at this HO[LO]’s data folder.`;
-  return `No runner is connected: ${startRunner(studioInstall())}. It finds Claude Code, Codex, Cursor and Antigravity.`;
+  return `No runner is connected: ${startRunner(studioInstall())}. It finds Claude Code, Codex, Grok Build (Cursor) and Antigravity.`;
 }
 
 export type JobState = 'waiting' | 'running' | 'awaiting' | 'done' | 'failed' | 'cancelled';
@@ -802,7 +802,8 @@ export function conversation(a: AgentState, project: string | null): Exchange[] 
 export const HARNESS_NAME: Record<HarnessId, string> = {
   claude: 'Claude Code',
   codex: 'Codex',
-  cursor: 'Cursor',
+  // Cursor's new name; the program HO[LO] runs is still Cursor's own (docs/agent-harnesses.md)
+  cursor: 'Grok Build (Cursor)',
   antigravity: 'Antigravity',
 };
 

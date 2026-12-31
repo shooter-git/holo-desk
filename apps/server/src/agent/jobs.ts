@@ -582,7 +582,8 @@ export const LAST_WORDS_CHARS = 4000;
 const HARNESS_NAMES: Record<HarnessId, string> = {
   claude: 'Claude Code',
   codex: 'Codex',
-  cursor: 'Cursor',
+  // Cursor's new name; the program HO[LO] runs is still Cursor's own (docs/agent-harnesses.md)
+  cursor: 'Grok Build (Cursor)',
   antigravity: 'Antigravity',
 };
 
@@ -904,7 +905,7 @@ export class Jobs implements AgentHooks {
         409,
         wanted
           ? `${HARNESS_NAMES[wanted]} isn’t on this computer: pick another harness ${own ? OWN_CHOICE : 'in Settings › Agent'}`
-          : 'No harness is on this computer: install Claude Code, Codex or Cursor',
+          : 'No harness is on this computer: install Claude Code, Codex or Grok Build (Cursor)',
         'no-harness',
       );
     const name = HARNESS_NAMES[harness];
@@ -913,7 +914,8 @@ export class Jobs implements AgentHooks {
     const best = this.runnerOn(harness, billed);
     if (best) found = best;
     if (billed === 'key') {
-      if (harness === 'cursor') throw new Refusal(409, 'Cursor takes no API key: it runs on its plan', 'no-key');
+      if (harness === 'cursor')
+        throw new Refusal(409, 'Grok Build (Cursor) takes no API key: it runs on its plan', 'no-key');
       if (found.runner.caps?.keyRuns !== true)
         throw new Refusal(409, `Update HO[LO] on the computer that runs ${name} to run it on an API key`, 'old-runner');
       if (!found.info.key)
@@ -1004,7 +1006,8 @@ export class Jobs implements AgentHooks {
    * here keeps or logs it. Added to a harness that isn't signed in, the key becomes what it uses.
    */
   setKey(harness: HarnessId, key: string | null): void {
-    if (harness === 'cursor') throw new Refusal(409, 'Cursor takes no API key: it runs on its plan', 'no-key');
+    if (harness === 'cursor')
+      throw new Refusal(409, 'Grok Build (Cursor) takes no API key: it runs on its plan', 'no-key');
     const runners = this.o.live.agentRunners();
     if (!runners.length) throw new Refusal(409, noRunnerText(this.o.live.runners()), 'no-runner');
     // removed: from every runner that keeps keys, whether it has the harness now or not

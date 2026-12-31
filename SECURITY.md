@@ -20,7 +20,7 @@ delete songs, import sample packs and write sessions into the creations folder i
 ## The agent
 
 The agent in the studio is off until it's turned on in Settings › Agent. On, it carries out requests
-typed in the studio's bar with the user's own Claude Code, Codex, Cursor or Antigravity, which the runner
+typed in the studio's bar with the user's own Claude Code, Codex, Grok Build (Cursor) or Antigravity, which the runner
 (`pnpm runner`) starts on the host. Unlike the rest of HO[LO], it has a list of who may use it. What
 keeps it to the open song:
 

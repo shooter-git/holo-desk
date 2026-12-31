@@ -11,8 +11,8 @@
  * Tripwire: any tool call other than HO[LO]'s MCP calls (and the meta-tool that looks them up), and
  * any MCP call refused. Its worker daemon outlives a run, so the process group goes after every run.
  */
-import { rmSync } from 'node:fs';
-import { join } from 'node:path';
+import { realpathSync, rmSync } from 'node:fs';
+import { basename, join } from 'node:path';
 import { checkUsage, type RunUsage, tokens } from '../limits.ts';
 import {
   type AdapterOptions,
@@ -230,6 +230,20 @@ const PROBE = 2;
 /** How long one `models` answer serves (a look asks for the models and the default at once). */
 const LISTING_TTL = 10_000;
 
+/**
+ * Whether a `cursor-agent` is Grok Build's own program: its installer links that name to its `agent-host`
+ * where Cursor's isn't installed (Linux and macOS). It answers `status` and `about` as Cursor does, but has
+ * its own sign-in and fails the check that limits a run (sealed, below), so it's passed over: Cursor's can
+ * still be installed.
+ */
+export function isGrokProgram(path: string): boolean {
+  try {
+    return /^agent-host(?:-|$)/.test(basename(realpathSync(path)));
+  } catch {
+    return false;
+  }
+}
+
 export function cursorSpec(): Spec {
   const probeHome = (ctx: Context) => {
     const h = privateDir(join(ctx.root, '.cursor-home'));
@@ -253,7 +267,7 @@ export function cursorSpec(): Spec {
 
   return {
     id: 'cursor',
-    name: 'Cursor',
+    name: 'Grok Build (Cursor)',
     find(env, platform) {
       const h = home(env);
       return findBinary(
@@ -269,7 +283,7 @@ export function cursorSpec(): Spec {
           env.HOLO_CURSOR,
           env,
           platform,
-        ),
+        ).filter((path) => !isGrokProgram(path)),
         platform,
       );
     },

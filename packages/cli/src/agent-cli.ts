@@ -35,7 +35,7 @@ export interface AgentCli {
 
 const harnessOf = (v: string | undefined): KeyHarness => {
   if (v && (KEY_HARNESSES as readonly string[]).includes(v)) return v as KeyHarness;
-  if (v === 'cursor') throw new Error('Cursor takes no API key: it runs on its own Cursor plan');
+  if (v === 'cursor') throw new Error('Grok Build (Cursor) takes no API key: it runs on its own Cursor plan');
   throw new Error(`Name a harness that takes a key: ${KEY_HARNESSES.join(', ')}`);
 };
 
@@ -100,7 +100,7 @@ export async function agentCommand(argv: readonly string[], o: AgentCli): Promis
           `${NAMES[id].padEnd(12)} ${key ? `API key …${keyEnds(key)}` : 'no API key'}${on ? `, uses its ${on === 'key' ? 'API key' : 'plan'}` : ''}`,
         );
       }
-      say('Cursor       runs on its own Cursor plan only');
+      say('Grok Build (Cursor) runs on its own Cursor plan only');
       if (!uses) say('(What each uses is HO[LO]’s to say: it isn’t answering, or this isn’t its computer.)');
       return 0;
     }

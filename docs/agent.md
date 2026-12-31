@@ -5,7 +5,7 @@ a press outside it or, on a touch screen, a swipe up on it closes it) is HO[LO]'
 the **agent** is turned on in Settings › Agent and this device is allowed to use it, the bar also takes
 requests in plain words, with files dropped or pasted on it, or picked with the field's paperclip. The
 agent carries them out on the open song through a harness installed on the host: Claude Code, Codex,
-Cursor or Antigravity.
+Grok Build (Cursor) or Antigravity.
 
 On a desktop with the agent off the bar is a card that drops from the top: it only finds commands, so
 it's as small as what it finds. On a phone or a tablet, and on a desktop with the agent on for this
@@ -319,7 +319,7 @@ step. That isn't an agent route.
 
 ### Settings › Agent
 
-An allowed device's Settings › Agent lists Claude Code, Codex, Cursor and Antigravity as the host has
+An allowed device's Settings › Agent lists Claude Code, Codex, Grok Build (Cursor) and Antigravity as the host has
 them, a line each (`apps/web/src/ui/harness-row.ts`), to pick one from. A line has what picks its
 harness (a radio button: the one the agent runs with is picked, its row lit, and it says **In use**),
 its name, and at its end the one thing that matters while it's folded (`brief` in `harness-usage.ts`:

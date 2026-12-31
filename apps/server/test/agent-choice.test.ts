@@ -177,7 +177,9 @@ describe('a choice that couldn’t run', () => {
       headers: auth(w.token),
       payload: { project: other.id, text: 'Three' },
     });
-    expect((res.json() as Msg).error).toBe('Cursor isn’t on this computer: pick another harness in Settings › Agent');
+    expect((res.json() as Msg).error).toBe(
+      'Grok Build (Cursor) isn’t on this computer: pick another harness in Settings › Agent',
+    );
   });
 });
 

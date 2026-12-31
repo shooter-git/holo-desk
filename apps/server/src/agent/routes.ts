@@ -365,7 +365,8 @@ export function agentRoutes(
       const b = body(req);
       const harness = harnessIdOr400(b.harness);
       if (b.auth !== 'plan' && b.auth !== 'key') throw bad('auth is plan or key');
-      if (harness === 'cursor' && b.auth === 'key') throw bad('Cursor takes no API key: it runs on its plan');
+      if (harness === 'cursor' && b.auth === 'key')
+        throw bad('Grok Build (Cursor) takes no API key: it runs on its plan');
       const { auths } = agentStore.settings();
       const after = agentStore.setSettings({ auths: { ...auths, [harness]: b.auth } });
       theJobs.announce(false);
@@ -475,7 +476,8 @@ export function agentRoutes(
         for (const [id, a] of Object.entries(given)) {
           const harness = harnessIdOr400(id);
           if (a !== 'plan' && a !== 'key') throw bad('auths names harnesses, each plan or key');
-          if (harness === 'cursor' && a === 'key') throw bad('Cursor takes no API key: it runs on its plan');
+          if (harness === 'cursor' && a === 'key')
+            throw bad('Grok Build (Cursor) takes no API key: it runs on its plan');
           auths[harness] = a;
         }
         patch.auths = auths;

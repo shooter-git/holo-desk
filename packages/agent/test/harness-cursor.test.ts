@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { FINISH_NOW, refusedRequest, remember } from '../src/harness/adapter.ts';
@@ -7,6 +7,7 @@ import {
   cursorFlagsWork,
   cursorHarness,
   cursorReader,
+  cursorSpec,
   cursorUsage,
   cursorWantsSignIn,
   parseCursorAbout,
@@ -136,7 +137,7 @@ describe('Cursor: finding it', () => {
     s = sandbox();
     expect(await fake({ signedIn: true }).info()).toEqual({
       id: 'cursor',
-      name: 'Cursor',
+      name: 'Grok Build (Cursor)',
       found: true,
       version: '2026.11.11-043ef28',
       signedIn: true,
@@ -159,6 +160,24 @@ describe('Cursor: finding it', () => {
     expect(env).toContain('GIT_SSH_COMMAND=false');
     expect(env.some((e) => e.startsWith('SSH_'))).toBe(false);
     expect(existsSync(join(s.home, '.cursor'))).toBe(false);
+  });
+
+  it('passes over Grok’s own program under the name cursor-agent, and finds Cursor’s further on', async () => {
+    s = sandbox();
+    // as Grok's installer lays it out: ~/.local/bin/cursor-agent -> agent-host -> ~/.grok/bin -> downloads
+    const grok = join(s.home, '.grok');
+    const bin = join(s.home, '.local', 'bin');
+    for (const d of [join(grok, 'downloads'), join(grok, 'bin'), bin]) mkdirSync(d, { recursive: true });
+    writeFileSync(join(grok, 'downloads', 'agent-host-2.0.31-linux-x86_64'), '#!/bin/sh\necho "grok 2.0.31"\n', {
+      mode: 0o755,
+    });
+    symlinkSync('../downloads/agent-host-2.0.31-linux-x86_64', join(grok, 'bin', 'agent-host'));
+    symlinkSync(join(grok, 'bin', 'agent-host'), join(bin, 'agent-host'));
+    symlinkSync('agent-host', join(bin, 'cursor-agent'));
+    const look = (path: string) => cursorSpec().find({ HOME: s.home, PATH: path }, 'linux');
+    const own = fakeBinary(s, 'cursor-agent', [], 'exit 0');
+    expect(look(bin)).toBeNull();
+    expect(look(`${bin}:${join(s.dir, 'bin')}`)).toEqual({ binary: { path: own, prefix: [] } });
   });
 
   it('isn’t offered when the option that limits its tools is gone, or on macOS', async () => {
@@ -241,7 +260,7 @@ describe('Cursor: finding it', () => {
     expect(probes()).toBe(2);
     const { events, on } = collect();
     await h.login(on);
-    expect(events.at(-1)).toEqual({ state: 'done', line: 'Cursor is signed in' });
+    expect(events.at(-1)).toEqual({ state: 'done', line: 'Grok Build (Cursor) is signed in' });
     const after = await h.info(true);
     expect(after).toMatchObject({ signedIn: true, sealed: true });
     expect(after.sealUnknown).toBeUndefined();
@@ -697,7 +716,7 @@ describe('Cursor: signing in and updating', () => {
       state: 'running',
       url: 'https://cursor.com/loginDeepControl?challenge=abc&uuid=def&mode=login',
     });
-    expect(events.at(-1)).toEqual({ state: 'done', line: 'Cursor is signed in' });
+    expect(events.at(-1)).toEqual({ state: 'done', line: 'Grok Build (Cursor) is signed in' });
     const env = readFileSync(join(s.rec, 'login-env'), 'utf8').split('\0');
     expect(env).toContain(`HOME=${s.home}`);
     expect(env).toContain('NO_OPEN_BROWSER=1');
@@ -711,7 +730,7 @@ describe('Cursor: signing in and updating', () => {
     s = sandbox();
     const { events, on } = collect();
     await fake({ signedIn: true }).login(on);
-    expect(events).toEqual([{ state: 'failed', error: 'Cursor is signed in already' }]);
+    expect(events).toEqual([{ state: 'failed', error: 'Grok Build (Cursor) is signed in already' }]);
     expect(existsSync(join(s.rec, 'login-ran'))).toBe(false);
   });
 

@@ -57,7 +57,7 @@ describe('holo agent', () => {
     lines.length = 0;
     expect(await run([])).toBe(0);
     expect(lines[0]).toBe('Claude Code  API key …Qx4F, uses its plan');
-    expect(lines.at(-1)).toBe('Cursor       runs on its own Cursor plan only');
+    expect(lines.at(-1)).toBe('Grok Build (Cursor) runs on its own Cursor plan only');
     // forgotten
     expect(await run(['key', 'remove', 'claude'])).toBe(0);
     expect(() => statSync(file)).toThrow();
@@ -68,7 +68,7 @@ describe('holo agent', () => {
     expect(await run(['key', 'set', 'codex'], `${KEY}\n`)).toBe(1);
     expect(lines.at(-1)).toBe('That doesn’t look like an OpenAI API key');
     expect(await run(['key', 'set', 'cursor'], `${KEY}\n`)).toBe(1);
-    expect(lines.at(-1)).toBe('Cursor takes no API key: it runs on its own Cursor plan');
+    expect(lines.at(-1)).toBe('Grok Build (Cursor) takes no API key: it runs on its own Cursor plan');
     expect(await run(['key', 'set', 'claude'], '\n')).toBe(1);
     expect(lines.at(-1)).toBe('Nothing kept: no key was given');
   });

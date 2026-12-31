@@ -194,7 +194,7 @@ describe('Install', () => {
     // its script downloads with curl itself: still its own command, and Install says why it can't run it
     expect((await h.info()).installer).toBe('curl https://cursor.com/install -fsS | bash');
     await expect(h.install(() => undefined)).rejects.toThrow(
-      'Cursor’s installer needs curl, which isn’t on this computer: install it with its package manager, then try again',
+      'Grok Build (Cursor)’s installer needs curl, which isn’t on this computer: install it with its package manager, then try again',
     );
     expect(ran('wget')).toBe(false);
     expect((await h.info()).found).toBe(false);

@@ -898,7 +898,9 @@ describe('harnesses', () => {
     expect((await install('vim')).statusCode).toBe(404);
     // a runner without the installer (it can't run one there) isn't asked
     const none = runner([{ id: 'cursor', name: 'Cursor', found: false, sealed: false }], 'windows runner');
-    expect((await install('cursor')).json()).toMatchObject({ error: 'HO[LO] can’t install Cursor on this computer' });
+    expect((await install('cursor')).json()).toMatchObject({
+      error: 'HO[LO] can’t install Grok Build (Cursor) on this computer',
+    });
     expect(none.got('agent-install')).toEqual([]);
     const host = runner(
       [
@@ -1201,7 +1203,7 @@ describe('harnesses', () => {
     });
     expect(asked.json()).toMatchObject({
       reason: 'signed-out',
-      error: 'Cursor is signed out: sign in in Settings › Agent',
+      error: 'Grok Build (Cursor) is signed out: sign in in Settings › Agent',
     });
   });
 });

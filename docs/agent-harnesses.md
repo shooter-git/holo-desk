@@ -645,6 +645,18 @@ write tool left, `apply_patch`, is refused. The caveats:
 
 ## Cursor
 
+**Its name.** Cursor became Grok Build on 2026-11-30, so the studio calls this harness
+**Grok Build (Cursor)**. Its id stays `cursor`, and what HO[LO] installs and runs is still Cursor's own
+`cursor-agent`, with a Cursor account. The `grok` program is another one, with its own sign-in: HO[LO]
+doesn't run it.
+
+**Grok's `cursor-agent`.** On Linux and macOS, Grok's installer links `~/.local/bin/cursor-agent` to its
+`agent-host` where nothing has that name (seen: 2.0.31, Linux). That program answers `status --format json`
+and `about --format json` as Cursor does, but not the flag probe ("prompt is empty"), so it was never run,
+only shown as a Cursor that lost an option, with a Sign in of its own. `isGrokProgram` passes it over, so
+Cursor shows as not installed and Install works; Cursor's installer then takes the names `cursor-agent` and
+`agent`, and `grok` stays Grok's. On Windows Grok's installer makes no `cursor-agent` (read in its script).
+
 **Command** (prompt on stdin):
 
 ```

@@ -149,7 +149,7 @@ describe('what a song’s conversation runs with', () => {
           P,
         ),
       ),
-    ).toBe('Cursor, which isn’t on the host now');
+    ).toBe('Grok Build (Cursor), which isn’t on the host now');
   });
 
   it('is said in one line: the harness, its model and effort, and what’s left', () => {

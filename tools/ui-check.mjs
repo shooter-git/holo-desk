@@ -1332,8 +1332,8 @@ function usageFits() {
       meters.map((m) => Math.round(m.querySelector('.usage-bar')?.getBoundingClientRect().width ?? 0)),
     );
     if (widths.size > 1) out.push(`${name}: its bars aren’t the same width (${[...widths].join(', ')})`);
-    if (name === 'Cursor' && meters.length) out.push('Cursor shows a limit, though it reports none');
-    if (name !== 'Cursor' && !meters.length) out.push(`${name} shows none of its limits`);
+    if (name === 'Grok Build (Cursor)' && meters.length) out.push('Cursor shows a limit, though it reports none');
+    if (name !== 'Grok Build (Cursor)' && !meters.length) out.push(`${name} shows none of its limits`);
     // each row of the requests' numbers under its heading
     const head = [...(usage.querySelector('.usage-head')?.children ?? [])];
     for (const line of usage.querySelectorAll('.usage-row:not(.usage-head)')) {
@@ -1851,7 +1851,7 @@ function chooserFits() {
   const box = page.getBoundingClientRect();
   const seen = thread.getBoundingClientRect();
   const offered = [...chooser.querySelectorAll('.talk-choose-seg .btn')].map((b) => b.textContent.trim());
-  if (offered.join(', ') !== 'Claude Code, Cursor, Antigravity')
+  if (offered.join(', ') !== 'Claude Code, Grok Build (Cursor), Antigravity')
     out.push(`the chooser offers ${offered.join(', ') || 'nothing'}`);
   if (chooser.querySelector('.talk-choose-seg .btn.on')?.textContent.trim() !== 'Claude Code')
     out.push('the chooser picks no harness ahead');
@@ -2434,7 +2434,7 @@ function harnesses(now) {
         ],
       },
     }),
-    one('cursor', 'Cursor', '2026.11.11-043ef28', {
+    one('cursor', 'Grok Build (Cursor)', '2026.11.11-043ef28', {
       plan: 'Pro+',
       models: ['auto'],
       efforts: [],

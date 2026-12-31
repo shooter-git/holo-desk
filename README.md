@@ -215,7 +215,7 @@ of the three versions, each with a play button, and one to hear the song without
 much of that account's allowance is left. What matters about it:
 
 - **It's off by default**, and while it's off nothing in the studio mentions it.
-- **It uses an AI subscription you already have, or an API key**: your own Claude Code, Codex, Cursor or
+- **It uses an AI subscription you already have, or an API key**: your own Claude Code, Codex, Grok Build (Cursor) or
   Antigravity, installed on the computer that runs HO[LO] and signed in as you, on its plan; or, for
   Claude Code, Codex and Antigravity, an Anthropic, OpenAI or Gemini API key you add in Settings › Agent,
   kept on that computer only. You choose which each uses, and when one runs out the conversation offers
@@ -618,7 +618,7 @@ turn it on in **Settings › Agent**, and while it's off nothing in the studio m
 
 **Setting it up**
 
-1. **A harness on the host.** The agent runs your own Claude Code, Codex, Cursor or Antigravity on the
+1. **A harness on the host.** The agent runs your own Claude Code, Codex, Grok Build (Cursor) or Antigravity on the
    computer that hosts HO[LO], signed in as you. Settings › Agent lists all four: one the host doesn't
    have has an **Install** button, which runs its vendor's official installer there once you confirm
    (it says what runs, and where). One you install yourself in a terminal shows up with **Look
@@ -1007,7 +1007,7 @@ device. (Installed with the one-line installer, it also asks GitHub for new rele
 and nodejs.org for the Node it runs on, to install and update itself; nothing about you or your songs.)
 With **Tell me outside HO[LO]** on, a short notice of each reply (and of a bounce the host made for it) goes to that device through its browser's push service
 (Apple's, Google's, Mozilla's or Microsoft's), encrypted so only the device can read it. The agent is
-off unless you turn it on, and off, no harness is run and nothing is looked up for it. On, it runs your own Claude Code, Codex, Cursor or Antigravity, which sends what
+off unless you turn it on, and off, no harness is run and nothing is looked up for it. On, it runs your own Claude Code, Codex, Grok Build (Cursor) or Antigravity, which sends what
 it reads (the song, a scanned page, a file you attached) to Anthropic, OpenAI, Cursor or Google as any session
 of yours does, as you (on your plan, or on the API key you added), and only the devices you've allowed can ask it anything. The recognition engines that read
 scans run on this computer, in a container with no way out to the internet. HO[LO] binds to

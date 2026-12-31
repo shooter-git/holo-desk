@@ -178,6 +178,44 @@ with each vendor's own PowerShell installer):
   nothing else is found.
 - The environment keeps Windows' own `Path` (names there ignore case: the allowlist matches them so).
 
+## Checked before users update
+
+The harnesses ship several releases a week, and HO[LO] refuses one it can't limit to its tools and stops a run
+whose output says something it doesn't know. So `.github/workflows/harness-check.yml` tries their newest versions
+every six hours, and on pull requests that change an adapter. `tools/harness-builds.mjs` gets each from where its
+vendor's installer (or npm) does; `tools/harness-check.mjs` tries it, in an empty home:
+
+| Harness | Versions | What's tried |
+|---|---|---|
+| Claude Code | `latest` and `stable` | the seal, and a run |
+| Codex | the release, and the newest test build when it's ahead | the seal, and a run |
+| Antigravity | the release | the seal, and a run on a key |
+| Cursor | the release | only that it has every option a run needs |
+
+- **The seal** is the adapter's own check (Codex's in more detail: the tools it lists that HO[LO] doesn't know).
+- **The run** is started as the runner starts one, with the stub MCP server of `tools/agent-spike.mjs`, and its
+  output is read by the runner's own reader. It goes through when the tripwire lets it, both of its calls are
+  answered (one takes 1.5 s) and it replies. `tools/harness-stand-ins.mjs` plays the model, on the job's computer:
+  Codex is pointed at it with `openai_base_url`, Claude Code with `ANTHROPIC_BASE_URL`, Antigravity with
+  `GOOGLE_GEMINI_BASE_URL` (read with `"modelProvider":"gemini"`, seen with 1.6.7), each on a made-up key. So
+  nothing signs in, no model is called and nothing is spent. The calls answered are counted by the stand-in, from
+  what comes back to the model, not from what the harness says of itself.
+- **Cursor** asks its own servers about its sign-in, or a key, before it reads its options' values (2026.12.29: a
+  made-up `CURSOR_API_KEY` is "invalid"). But it refuses an option it doesn't have before that, so one that asks
+  for the sign-in, started as a run is, has them all.
+- What a run finds has to show twice in a row.
+
+Each version is tried with two HO[LO]s:
+- **the branch's.** What it finds opens an issue named after the finding (the unknown tools, what the tripwire
+  stopped), and each later version that has it is added to that issue rather than opening another.
+- **the released one**, which is what people have. What it finds goes in a public record,
+  `harness-checks.json` on the `harness-checks` pre-release: `{format, at, checks: {codex: {"0.180.0": {"0.39.2":
+  false, "0.39.3": true}}}}`, by harness, its version and HO[LO]'s (`packages/agent/src/harness/checks.ts`,
+  `tools/harness-record.mjs`). One that couldn't be tried isn't in it.
+
+By hand: Actions › Harness check › Run workflow (`codex@0.180.0` for one version), or here,
+`node --require ./packages/host/src/loader.cjs tools/harness-check.mjs codex <program>`.
+
 ## Models and efforts
 
 The Model and Effort pickers follow what each vendor releases. HO[LO]'s server never asks a vendor:
@@ -585,17 +623,9 @@ write tool left, `apply_patch`, is refused. The caveats:
   `send_message_to_user_async`) and, reached through `exec`, `apply_patch`, `clock__curr_time`, the three MCP
   resource tools and `mcp__holo__*`. The result is remembered with a short hash of the switches and the allowed
   tools (`rules`), so a runner whose rules changed checks the same version again.
-- **Checked every day on GitHub, before users update.** `.github/workflows/codex-check.yml` runs
-  `tools/codex-check.mjs` against Codex's newest release and its newest test build (`-alpha`, when it's
-  ahead): the same `codex debug prompt-input` with the same switches, then a run started as the runner starts
-  it, which calls a stub of HO[LO]'s server, waits for a slow call and replies, its stream read by the runner's
-  own reader. A stand-in for OpenAI's API on the job's computer says what the model does. Both are in an empty
-  `CODEX_HOME`, so nothing signs in and no model is called. When HO[LO] would refuse one, or stop its run, the
-  scheduled run opens an issue named after the finding (the unknown tools, what the tripwire stopped, or what
-  Codex said when it stopped), and adds each later version that has it to that issue rather than opening
-  another. It also notes switched-off features a Codex has removed or doesn't know, which are harmless but can
-  leave the list. It runs on pull requests that change the Codex adapter, and by hand for one version
-  (Actions › Codex check › Run workflow).
+- Its newest release and newest test build are tried several times a day, before users update ("Checked before
+  users update", above). Besides what's said there, that notes the switched-off features a Codex has removed or
+  doesn't know, which are harmless but can leave the list.
 - Models: those `codex debug models` lists as visible (`--bundled` when it can't fetch them), each with its
   efforts, read once per version and again once the list is an hour old. `ultra` isn't offered: it hands work
   to sub-agents, which a sealed run doesn't have.
@@ -1016,6 +1046,10 @@ touches it in the private home before every run and probe. `agy update` updates 
 already on the latest version"). The newest version is in the manifest `install.sh` reads,
 `https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests/<os>_<arch>.json`
 (`version`, `url`, `sha512`).
+
+**Since then** (1.6.7, on a key against a stand-in, 2026-12-31): it adds a required `toolSummary` to every MCP
+tool's arguments, which the model gives and HO[LO]'s server never sees. It can now share one background server
+between sessions (`--server`, `--no-server`, `agy server`); a sealed run left none running.
 
 **Models and efforts.** `agy models` prints "Fetching available models..." then `slug<tab>Name` lines, which
 follow the account's plan (a free account: `gemini-3.8-flash-high`, `-medium`, `-low`, `claude-sonnet-4-6`,
@@ -1444,6 +1478,7 @@ All are in `packages/agent/test/fixtures/`.
 | `claude-unauthorized.jsonl` | stand-in API: a 401 for the key |
 | `claude-model-missing.jsonl` | stand-in API: a 404 for the model |
 | `claude-rate-limited.jsonl` | stand-in API: a 429 |
+| `codex-code-mode.jsonl` | Codex 0.180.0 against a stand-in API: code mode's own calls (`tool_call`), two of the stub's tools, one waited for |
 | `codex-refused-tool-output.jsonl` | stand-in API: a 400, "No tool output found for function call …" |
 | `codex-refused-invalid.jsonl` | stand-in API: a 400 for an invalid argument |
 | `codex-refused-too-long.jsonl` | stand-in API: a 400, `context_length_exceeded` (shown raw by 0.167.1) |

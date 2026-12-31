@@ -213,6 +213,14 @@ Each version is tried with two HO[LO]s:
   false, "0.39.3": true}}}}`, by harness, its version and HO[LO]'s (`packages/agent/src/harness/checks.ts`,
   `tools/harness-record.mjs`). One that couldn't be tried isn't in it.
 
+**What HO[LO] does with it.** The runner reads the record at most hourly (`checksReader`) and compares it with its
+own version (`worksWith`): what was found with this HO[LO], else with the nearest before it. Settings › Agent then
+holds back an update that doesn't work with this HO[LO], and says so of an installed version that doesn't
+(docs/agent.md, `update.held` and `broken`). A failure found only with an older HO[LO] than this one isn't held
+against it: this may be the one that fixed it. A version first tried with a newer HO[LO], and working, is taken to
+work with this one too: every version is tried within hours of coming out, with the HO[LO] released then, so one
+that needed the newer HO[LO] would have failed first.
+
 By hand: Actions › Harness check › Run workflow (`codex@0.180.0` for one version), or here,
 `node --require ./packages/host/src/loader.cjs tools/harness-check.mjs codex <program>`.
 

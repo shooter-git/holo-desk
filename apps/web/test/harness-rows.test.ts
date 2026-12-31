@@ -322,6 +322,30 @@ describe('a harness’s row, through its whole life', () => {
     });
   });
 
+  it('says what to do about an installed version that doesn’t work with this HO[LO]', () => {
+    const h: HarnessInfo = {
+      id: 'claude',
+      name: 'Claude Code',
+      found: true,
+      sealed: true,
+      signedIn: true,
+      version: '2.1.360',
+    };
+    const note = (more: Partial<HarnessInfo>) => harnessRow({ ...h, ...more }, undefined, false).note;
+    expect(note({})).toBeNull();
+    expect(note({ broken: 'holo' })).toBe('This version needs a newer HO[LO]: update HO[LO]');
+    expect(note({ broken: 'wait' })).toBe(
+      'This version doesn’t work with HO[LO] yet: pick another agent until it does',
+    );
+    expect(note({ broken: 'wait', update: { available: true, latest: '2.1.361' } })).toBe(
+      'This version doesn’t work with HO[LO]: update it',
+    );
+    // (an update that doesn't work either is no way out)
+    expect(note({ broken: 'wait', update: { available: true, latest: '2.1.361', held: 'wait' } })).toContain('yet');
+    // it can still be picked: it's said, not decided for them
+    expect(harnessRow({ ...h, broken: 'wait' }, undefined, false).use).toBe('use');
+  });
+
   it('says its states in a line once opened: its version, its sign-in, its update', () => {
     const h: HarnessInfo = {
       id: 'codex',
@@ -339,6 +363,13 @@ describe('a harness’s row, through its whole life', () => {
       'Signed out',
       '0.170.0 is out',
     ]);
+    expect(line({ ...h, update: { available: true, latest: '0.170.0', held: 'wait' } }).at(-1)).toBe(
+      '0.170.0 doesn’t work with HO[LO] yet',
+    );
+    expect(line({ ...h, update: { available: true, latest: '0.170.0', held: 'holo' } }).at(-1)).toBe(
+      '0.170.0 needs a newer HO[LO]',
+    );
+    expect(line({ ...h, update: { available: true, latest: '0.170.0', untried: true } }).at(-1)).toBe('0.170.0 is out');
     // what the host hasn't said isn't guessed
     expect(line({ ...h, signedIn: undefined, update: undefined })).toEqual(['0.167.1']);
     expect(rowStates(harnessRow(h, undefined, true))[1]).toEqual({ key: 'signin', text: 'Signed in' });

@@ -25,6 +25,13 @@ export const SESSION = /^[A-Za-z0-9][\w.:-]{0,199}$/;
 /** A job token: base64url, as the server makes them. */
 export const TOKEN = /^[A-Za-z0-9_-]{20,200}$/;
 
+export interface HarnessUpdate {
+  available: boolean;
+  latest?: string;
+  held?: 'holo' | 'wait';
+  untried?: boolean;
+}
+
 /** A harness as the server and the studio see it (docs/agent.md, `HarnessInfo`). */
 export interface HarnessInfo {
   id: HarnessId;
@@ -41,7 +48,14 @@ export interface HarnessInfo {
    * None for a harness that doesn't report it (Cursor).
    */
   limits?: HarnessLimits;
-  update?: { available: boolean; latest?: string };
+  /**
+   * The newest version out. `held`: HO[LO]'s own check found it doesn't work with this HO[LO] (checks.ts), so
+   * it isn't installed from here: `holo` when a newer HO[LO] works with it, `wait` when none does yet.
+   * `untried`: it's so new that HO[LO] hasn't tried it.
+   */
+  update?: HarnessUpdate;
+  /** The version installed was found not to work with this HO[LO] (as `update.held`): its runs may stop. */
+  broken?: 'holo' | 'wait';
   /** False when it can't be limited to HO[LO]'s tools here; `reason` says why. */
   sealed: boolean;
   /**
@@ -197,7 +211,7 @@ export interface Harness {
   /** A code pasted for the sign-in under way; false when none is waiting for one. */
   loginCode(code: string): boolean;
   /** Whether a newer version is out (looked up at most every 6 hours); null when that couldn't be told. */
-  checkUpdate(): Promise<{ available: boolean; latest?: string } | null>;
+  checkUpdate(): Promise<HarnessUpdate | null>;
   /** Run the harness's own updater (only when the user clicks Update), relaying its lines. */
   update(onLine: (line: string) => void): Promise<void>;
   /**

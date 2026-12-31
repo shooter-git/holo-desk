@@ -16,8 +16,11 @@ export interface HarnessRowView {
   install: null | { busy: boolean };
   /** "Signed in", or Sign in (`busy` while a sign-in is under way). */
   signIn: null | 'signed-in' | { busy: boolean };
-  /** "Up to date", or Update to x.y (`busy` while it updates). */
-  update: null | 'up-to-date' | { latest: string; busy: boolean };
+  /**
+   * "Up to date", or Update to x.y (`busy` while it updates). One that's `held` doesn't work with this HO[LO]:
+   * it's said, and there's no Update. One that's `untried` is said to be when Update asks.
+   */
+  update: null | 'up-to-date' | { latest: string; busy: boolean; held?: 'holo' | 'wait'; untried?: boolean };
   /** "In use", or Use. */
   use: null | 'in-use' | 'use';
   /** An API key is kept for it on the host. */
@@ -31,6 +34,23 @@ export interface HarnessRowView {
 }
 
 const running = (e: HarnessEvent | undefined, kind: HarnessEvent['kind']) => e?.kind === kind && e.state === 'running';
+
+/** What to do about an installed version that doesn't work with this HO[LO]; null for one that does. */
+function brokenNote(h: HarnessInfo): string | null {
+  if (!h.broken) return null;
+  if (h.broken === 'holo') return 'This version needs a newer HO[LO]: update HO[LO]';
+  return h.update?.available && !h.update.held
+    ? 'This version doesn’t work with HO[LO]: update it'
+    : 'This version doesn’t work with HO[LO] yet: pick another agent until it does';
+}
+
+/** What a harness's newer version is said to be, in its line of states. */
+function updateState(u: Exclude<HarnessRowView['update'], null>): string {
+  if (u === 'up-to-date') return 'Up to date';
+  if (u.held === 'holo') return `${u.latest} needs a newer HO[LO]`;
+  if (u.held === 'wait') return `${u.latest} doesn’t work with HO[LO] yet`;
+  return `${u.latest} is out`;
+}
 
 export function harnessRow(h: HarnessInfo, event: HarnessEvent | undefined, current: boolean): HarnessRowView {
   const relayed = (kind: 'install' | 'update') =>
@@ -58,7 +78,11 @@ export function harnessRow(h: HarnessInfo, event: HarnessEvent | undefined, curr
   const signIn: HarnessRowView['signIn'] =
     h.signedIn === true ? 'signed-in' : h.signedIn === false ? { busy: running(event, 'login') } : null;
   const update: HarnessRowView['update'] = h.update?.available
-    ? { latest: h.update.latest ?? 'the latest', busy: running(event, 'update') }
+    ? {
+        latest: h.update.latest ?? 'the latest',
+        busy: running(event, 'update'),
+        ...(h.update.held ? { held: h.update.held } : h.update.untried ? { untried: true } : {}),
+      }
     : h.update
       ? 'up-to-date'
       : null;
@@ -69,7 +93,7 @@ export function harnessRow(h: HarnessInfo, event: HarnessEvent | undefined, curr
     ? `Once it’s signed in, HO[LO] checks it can be limited to its tools`
     : !h.sealed
       ? `Can’t be limited to HO[LO]’s tools${h.reason ? `: ${h.reason}` : ''}`
-      : null;
+      : brokenNote(h);
   return {
     label: h.version ?? '',
     version: !!h.version,
@@ -104,8 +128,7 @@ export function rowStates(v: HarnessRowView): { key: 'version' | 'signin' | 'key
   if (v.label) out.push({ key: 'version', text: v.label });
   if (v.signIn) out.push({ key: 'signin', text: v.signIn === 'signed-in' ? 'Signed in' : 'Signed out' });
   if (v.keyed) out.push({ key: 'key', text: v.signIn === 'signed-in' ? 'Plan and API key' : 'API key' });
-  if (v.update)
-    out.push({ key: 'update', text: v.update === 'up-to-date' ? 'Up to date' : `${v.update.latest} is out` });
+  if (v.update) out.push({ key: 'update', text: updateState(v.update) });
   return out;
 }
 

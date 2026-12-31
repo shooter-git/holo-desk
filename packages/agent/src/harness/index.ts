@@ -3,7 +3,7 @@
  * installer puts it (or named by HOLO_CLAUDE, HOLO_CODEX, HOLO_CURSOR, HOLO_ANTIGRAVITY), never
  * through a shell.
  */
-import type { AdapterOptions } from './adapter.ts';
+import { type AdapterOptions, checksReader } from './adapter.ts';
 import { antigravityHarness } from './antigravity.ts';
 import { claudeHarness } from './claude.ts';
 import { codexHarness } from './codex.ts';
@@ -14,7 +14,8 @@ export type { AdapterOptions } from './adapter.ts';
 export * from './types.ts';
 export { agentRoot } from './workspace.ts';
 
-export function createHarnesses(o: AdapterOptions): Record<HarnessId, Harness> {
+export function createHarnesses(options: AdapterOptions): Record<HarnessId, Harness> {
+  const o = { ...options, checks: options.checks ?? checksReader(options) };
   return {
     claude: claudeHarness(o),
     codex: codexHarness(o),

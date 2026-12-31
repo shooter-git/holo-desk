@@ -81,7 +81,16 @@ const USED = { input: 2590, cached: 32640, output: 174 };
 let s: Sandbox;
 afterEach(() => s?.cleanup());
 
-function fake(o: { run?: string; signedIn?: boolean; sealed?: 'sealed' | 'loose'; appServer?: string } = {}) {
+function fake(
+  o: {
+    run?: string;
+    signedIn?: boolean;
+    sealed?: 'sealed' | 'loose';
+    appServer?: string;
+    /** What HO[LO]'s daily check found of Codex's versions (this HO[LO] being 0.40.0). */
+    found?: Record<string, Record<string, boolean>>;
+  } = {},
+) {
   const signed = q(join(s.rec, 'signed-in'));
   if (o.signedIn) writeFileSync(join(s.rec, 'signed-in'), '');
   const path = fakeBinary(
@@ -102,7 +111,7 @@ function fake(o: { run?: string; signedIn?: boolean; sealed?: 'sealed' | 'loose'
         when: 'debug\\ prompt-input*',
         run: `printf '%s' "$*" > ${q(join(s.rec, 'probe-args'))}; env -0 > ${q(join(s.rec, 'probe-env'))}; cat ${q(join(FIXTURES, `codex-prompt-input-${o.sealed ?? 'sealed'}.json`))}; exit 0`,
       },
-      { when: 'update', run: 'echo "Updating Codex to 0.170.0"; exit 0' },
+      { when: 'update', run: `touch ${q(join(s.rec, 'updated'))}; echo "Updating Codex to 0.170.0"; exit 0` },
       {
         // the app server: greeted, then asked the account's limits (a line each way), as 0.167.1 answered
         when: 'app-server',
@@ -123,6 +132,8 @@ exit 0`,
     repo: REPO,
     // the recorded streams never call finish: no turn is carried on to ask for it
     askToFinish: false,
+    holo: '0.40.0',
+    ...(o.found ? { checks: async () => ({ codex: o.found }) } : {}),
     fetchText: async (url) => {
       if (url === 'https://registry.npmjs.org/@openai/codex/latest') return JSON.stringify({ version: '0.170.0' });
       throw new Error(`unexpected ${url}`);
@@ -968,6 +979,47 @@ describe('Codex: signing in and updating', () => {
     await fake({ signedIn: true }).login(on);
     expect(events).toEqual([{ state: 'failed', error: 'Codex is signed in already' }]);
     expect(existsSync(join(s.rec, 'login-ran'))).toBe(false);
+  });
+
+  it('doesn’t offer or run an update to a version that doesn’t work with this HO[LO]', async () => {
+    const ran = () => existsSync(join(s.rec, 'updated'));
+    for (const [found, update, refused] of [
+      [{ '0.40.0': false }, { held: 'wait' }, 'Codex 0.170.0 doesn’t work with HO[LO] yet'],
+      [
+        { '0.40.0': false, '0.40.1': true },
+        { held: 'holo' },
+        'Codex 0.170.0 needs a newer HO[LO]: update HO[LO] first',
+      ],
+    ] as const) {
+      s = sandbox();
+      const h = fake({ found: { '0.170.0': found } });
+      expect((await h.info()).update).toEqual({ available: true, latest: '0.170.0', ...update });
+      await expect(h.update(() => undefined)).rejects.toThrow(refused);
+      expect(ran()).toBe(false);
+      s.cleanup();
+    }
+    // one that works, one too new to have been tried, and nothing known: offered, and run
+    for (const [found, update] of [
+      [{ '0.170.0': { '0.40.0': true } }, {}],
+      [{ '0.169.0': { '0.40.0': true } }, { untried: true }],
+      [undefined, {}],
+    ] as const) {
+      s = sandbox();
+      const h = fake(found ? { found } : {});
+      expect((await h.info()).update).toEqual({ available: true, latest: '0.170.0', ...update });
+      await h.update(() => undefined);
+      expect(ran()).toBe(true);
+      s.cleanup();
+    }
+    s = sandbox();
+  });
+
+  it('says when the version installed doesn’t work with this HO[LO]', async () => {
+    s = sandbox();
+    expect((await fake({ found: { '0.167.1': { '0.40.0': false } } }).info()).broken).toBe('wait');
+    expect((await fake({ found: { '0.167.1': { '0.39.0': false, '0.40.0': true } } }).info()).broken).toBeUndefined();
+    // older than anything tried: nothing to say
+    expect((await fake({ found: {} }).info()).broken).toBeUndefined();
   });
 
   it('runs its own updater when asked', async () => {

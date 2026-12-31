@@ -316,7 +316,7 @@ export async function buildApp(
       return null;
     }
   })();
-  const version = '0.39.3';
+  const version = '0.40.0';
   app.get('/api/health', async () => {
     const editor = live.state().state;
     return {

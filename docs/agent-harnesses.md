@@ -506,12 +506,20 @@ Values given with `-c` show in `ps`: never put the job token there. Our server r
 - A failed resume prints nothing on stdout, exits 1 and writes the error on stderr:
   `Error: thread/resume: thread/resume failed: no rollout found for thread id …`.
 
-**Tripwire.** In code mode, only MCP calls appear in `--json`. The `exec_command` and `apply_patch` attempts
-above weren't in the stream at all: they show only in the session record, and a refusal also shows on stderr
-as `ERROR codex_core::tools::router: error=…`.
+- `{"type":"item.started"|"item.completed","item":{"id","type":"tool_call","tool"}}`, from 0.178.0 (seen with
+  0.180.0): a call with no item of its own, by its tool's name alone. Code mode's `exec` starts before the calls
+  its script makes and completes after them; `wait` and refused calls (`shell`) come only as completed.
+- The MCP resource tools come as an `mcp_tool_call` with `server: "codex"` (seen with 0.177.4 and 0.180.0).
+
+**Tripwire.** Up to 0.177, only MCP calls appear in `--json` in code mode. The `exec_command` and `apply_patch`
+attempts above weren't in the stream at all: they show only in the session record, and a refusal also shows on
+stderr as `ERROR codex_core::tools::router: error=…`. From 0.178.0 a refused call is in the stream too, but not
+one a script made (`apply_patch`): stderr still says it.
 - So "abort on `command_execution`" can't be the whole tripwire. Instead, abort on:
-  - any item type other than `agent_message`, `reasoning`, `todo_list` and `mcp_tool_call` with
-    `server: "holo"`;
+  - any item type other than `agent_message`, `reasoning`, `todo_list`, `mcp_tool_call` with
+    `server: "holo"` (or `"codex"`, for the three resource tools), and `tool_call` naming one of code mode's own
+    tools the seal allows (`exec`, `wait`, …). Before `tool_call` was let through, every run of Codex 0.178.0 and
+    later stopped at its first `exec`;
   - any `codex_core::tools::router: error` line on stderr.
 - Our MCP server can also check `_meta["x-codex-turn-metadata"].sandbox_mode === "read-only"`. Codex sends it
   with every `tools/call`, together with `model` and `reasoning_effort`.
@@ -579,12 +587,15 @@ write tool left, `apply_patch`, is refused. The caveats:
   tools (`rules`), so a runner whose rules changed checks the same version again.
 - **Checked every day on GitHub, before users update.** `.github/workflows/codex-check.yml` runs
   `tools/codex-check.mjs` against Codex's newest release and its newest test build (`-alpha`, when it's
-  ahead): the same `codex debug prompt-input` with the same switches, in an empty `CODEX_HOME`, so nothing
-  signs in and no model is called. When HO[LO] would refuse one, the scheduled run opens an issue named after
-  the finding (the unknown tools, or what Codex said when it stopped), and adds each later version that has it
-  to that issue rather than opening another. It also notes switched-off features a Codex has removed or
-  doesn't know, which are harmless but can leave the list. It runs on pull requests that change the Codex
-  adapter, and by hand for one version (Actions › Codex check › Run workflow).
+  ahead): the same `codex debug prompt-input` with the same switches, then a run started as the runner starts
+  it, which calls a stub of HO[LO]'s server, waits for a slow call and replies, its stream read by the runner's
+  own reader. A stand-in for OpenAI's API on the job's computer says what the model does. Both are in an empty
+  `CODEX_HOME`, so nothing signs in and no model is called. When HO[LO] would refuse one, or stop its run, the
+  scheduled run opens an issue named after the finding (the unknown tools, what the tripwire stopped, or what
+  Codex said when it stopped), and adds each later version that has it to that issue rather than opening
+  another. It also notes switched-off features a Codex has removed or doesn't know, which are harmless but can
+  leave the list. It runs on pull requests that change the Codex adapter, and by hand for one version
+  (Actions › Codex check › Run workflow).
 - Models: those `codex debug models` lists as visible (`--bundled` when it can't fetch them), each with its
   efforts, read once per version and again once the list is an hour old. `ultra` isn't offered: it hands work
   to sub-agents, which a sealed run doesn't have.

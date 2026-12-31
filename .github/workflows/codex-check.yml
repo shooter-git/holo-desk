@@ -1,9 +1,11 @@
 name: Codex check
 
-# Whether HO[LO] can still seal Codex's newest release and newest test build (tools/codex-check.mjs): the
-# runner's own seal check, without signing in or calling a model. Codex ships several releases a week, and
-# a runner refuses one that gives the model a tool HO[LO] doesn't know. This looks every day, so such a
-# release is found before users update to it, and opens an issue for it (one per finding).
+# Whether HO[LO] can still use Codex's newest release and newest test build (tools/codex-check.mjs): the
+# runner's own seal check, and a run read by the runner's own reader, without signing in or calling a model
+# (a stand-in on the job's computer answers). Codex ships several releases a week; a runner refuses one that
+# gives the model a tool HO[LO] doesn't know, and stops a run whose stream says something it doesn't know.
+# This looks every day, so such a release is found before users update to it, and opens an issue for it (one
+# per finding).
 
 on:
   schedule:
@@ -17,6 +19,7 @@ on:
     paths:
       - packages/agent/src/harness/codex.ts
       - tools/codex-check.mjs
+      - tools/agent-spike.mjs
       - .github/workflows/codex-check.yml
 
 permissions:
@@ -75,7 +78,7 @@ jobs:
         env:
           VERSION: ${{ matrix.codex.version }}
         run: npm install --no-save --no-audit --no-fund --ignore-scripts --prefix "$RUNNER_TEMP/codex" "@openai/codex@$VERSION"
-      - name: Can HO[LO] seal it?
+      - name: Can HO[LO] seal it, and does a run go through?
         id: check
         # a scheduled run reports through an issue (below) rather than failing every day until it's fixed
         continue-on-error: ${{ github.event_name == 'schedule' }}

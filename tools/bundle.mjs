@@ -139,7 +139,10 @@ console.log(`bundle: engine ${engineLabel(shipped.engine)} pinned for experience
 // 2. the server's and the CLI's production dependencies, hoisted into ordinary folders. The
 // workspace is the server and the packages only: hoisting otherwise brings the studio's own
 // dependencies along. The lock may only lose what that leaves out, never gain or change a version.
-writeFileSync(join(stage, 'pnpm-workspace.yaml'), 'packages:\n  - apps/server\n  - packages/*\n');
+// the repo's own workspace file with fewer apps: its overrides (security fixes) hold here too
+const workspace = readFileSync(join(root, 'pnpm-workspace.yaml'), 'utf8');
+if (!workspace.includes('  - apps/*\n')) fail('pnpm-workspace.yaml no longer lists apps/*');
+writeFileSync(join(stage, 'pnpm-workspace.yaml'), workspace.replace('  - apps/*\n', '  - apps/server\n'));
 execFileSync(
   'pnpm',
   ['install', '--prod', '--no-frozen-lockfile', '--prefer-offline', '--ignore-scripts', '--config.node-linker=hoisted'],

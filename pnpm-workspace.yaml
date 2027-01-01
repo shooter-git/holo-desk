@@ -1,3 +1,7 @@
 packages:
   - apps/*
   - packages/*
+overrides:
+  # @fastify/static asks for glob 14, whose security fixes are only in 15 (GHSA-ph72-6qx5-m2gq and
+  # GHSA-w4g8-mp59-hhc3). It calls only glob(), which 15 keeps. Drop this once it asks for 15 itself.
+  '@fastify/static>glob': ^15.0.14

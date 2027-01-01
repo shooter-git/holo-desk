@@ -16,6 +16,6 @@
     "@holo/session": "workspace:*"
   },
   "devDependencies": {
-    "verovio": "6.5.0"
+    "verovio": "6.4.1"
   }
 }

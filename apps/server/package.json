@@ -10,16 +10,16 @@
     "typecheck": "tsc -p ."
   },
   "dependencies": {
-    "@fastify/compress": "9.3.0",
+    "@fastify/compress": "9.4.3",
     "@fastify/static": "11.0.0",
-    "@fastify/websocket": "11.3.7",
+    "@fastify/websocket": "11.3.8",
     "@holo/agent": "workspace:*",
     "@holo/engine": "workspace:*",
     "@holo/host": "workspace:*",
     "@holo/music": "workspace:*",
     "@holo/score": "workspace:*",
     "@holo/session": "workspace:*",
-    "fastify": "5.12.8"
+    "fastify": "5.12.10"
   },
   "devDependencies": {
     "@types/ws": "8.18.2"

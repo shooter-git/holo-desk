@@ -2249,6 +2249,18 @@ const NEWEST = {
             },
             { slider: { track: bass, param: 'volume' }, label: 'Bass level' },
             {
+              group: [
+                ...[
+                  ['time', 'Time'],
+                  ['feedback', 'How often it repeats'],
+                  ['highcut', 'High cut'],
+                  ['mix', 'Mix'],
+                ].map(([id, label]) => ({ slider: { track: keys, param: `fx:${delay}:${id}` }, label, knob: true })),
+                { slider: { track: keys, param: 'pan' }, knob: true },
+              ],
+              title: 'The keys’ delay',
+            },
+            {
               row: [
                 { slider: { track: keys, param: `send:${hall}` }, label: 'How much of the keys goes to the hall' },
                 { slider: { track: lead, param: 'pan' }, label: 'Where the lead sits' },

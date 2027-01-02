@@ -5393,7 +5393,12 @@ button.list-item {
    of a view or a group (a group's title and its first control, and the lines of a choice or a row that
    wraps, too), and twice that around a group */
 .convo .agent-view {
-  --v-gap: 8px;
+  --v-gap: 10px;
+  /* a plugin's panel (the plugin windows below): what's lit, its lettering, and its displays' glass */
+  --lamp: #ffc95c;
+  --ink: #f1ebdf;
+  --ink-2: #b5afa5;
+  --glass: #0b0b0c;
   display: flex;
   flex-direction: column;
   gap: var(--v-gap);
@@ -5460,10 +5465,28 @@ button.list-item {
   min-width: 0;
 }
 
+/* a group is a panel, as a plugin's: raised, its title beside a lit badge (its one track's colour, else the
+   lamp's). One inside another is only its title and what's under it */
 .convo .v-group {
   display: flex;
   flex-direction: column;
   gap: var(--v-gap);
+  min-width: 0;
+  padding: 10px 12px 12px;
+  border: 1px solid #0c0c0e;
+  border-radius: 10px;
+  background: linear-gradient(180deg, #35353a 0%, #2a2a2e 100%);
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 0.1),
+    0 2px 6px rgb(0 0 0 / 0.35);
+}
+
+.convo .v-group .v-group {
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  box-shadow: none;
 }
 
 /* a group stands apart from what's before and after it, in a view or in a group */
@@ -5474,11 +5497,212 @@ button.list-item {
   margin-top: var(--v-gap);
 }
 
+/* (the panels of a view are all as far apart) */
+.convo .agent-view > .v-group + *,
+.convo .agent-view > * + .v-group {
+  margin-top: 2px;
+}
+
 .convo .v-title {
-  color: var(--text-2);
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-height: 20px;
+  color: var(--ink);
+  font-size: 13.5px;
+  font-weight: 650;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+}
+
+/* its badge, lit: numbered where a view has more than one panel */
+.convo .v-title i {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 5px;
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--stripe, var(--lamp)) 72%, white),
+    var(--stripe, var(--lamp))
+  );
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 0.5),
+    0 0 9px color-mix(in srgb, var(--stripe, var(--lamp)) 45%, transparent);
+  color: #1a1408;
+  font: 700 11px / 1 var(--mono);
+}
+
+.convo .v-title i:empty {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+}
+
+.convo .v-group .v-group > .v-title {
+  min-height: 0;
+  color: var(--ink-2);
   font-size: 11.5px;
-  font-weight: 600;
+}
+
+.convo .v-group .v-group > .v-title i {
+  display: none;
+}
+
+/* knobs side by side, as many to a row as fit, each with its value and its name beside it */
+.convo .v-knobs {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(98px, 1fr));
+  gap: 10px 4px;
+  padding-block: 2px;
+}
+
+.convo .v-row.v-knobs {
+  display: grid;
+}
+
+.convo .v-row > .v-knob {
+  flex: 1 1 98px;
+  min-width: 0;
+}
+
+/* (a finger going up or down scrolls the conversation: sideways turns the knob) */
+.convo .v-knob .knob {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: 0 3px;
+  margin-left: -4px;
+  touch-action: pan-y;
+}
+
+.convo .v-knob .knob-dial {
+  grid-row: 1 / 3;
+}
+
+.convo .v-knob .knob-value {
+  align-self: end;
+  justify-self: start;
+  max-width: 100%;
+  height: auto;
+  padding: 0 2px;
+  color: var(--ink);
+  font: 600 12px / 1.3 var(--font);
+  font-variant-numeric: tabular-nums;
+}
+
+.convo .v-knob .knob-entry {
+  width: 100%;
+}
+
+.convo .v-knob .knob-label {
+  align-self: start;
+  justify-self: start;
+  max-width: 100%;
+  padding: 0 0 0 2px;
+  color: var(--ink-2);
+  font-size: 10.5px;
+  line-height: 1.25;
+  text-align: left;
+  white-space: normal;
   overflow-wrap: break-word;
+}
+
+.knob-face :is(.metal-track, .metal-arc, .metal-glow) {
+  fill: none;
+  stroke-linecap: round;
+}
+
+.knob-face .metal-track {
+  stroke: rgb(0 0 0 / 0.55);
+  stroke-width: 2.6;
+}
+
+.knob-face .metal-arc {
+  stroke: var(--lamp, #ffc95c);
+  stroke-width: 2.6;
+}
+
+/* (a wider, fainter stroke is its glow: a filter would be painted again at every move) */
+.knob-face .metal-glow {
+  stroke: var(--lamp, #ffc95c);
+  stroke-width: 6.5;
+  opacity: 0.2;
+}
+
+.knob-face .metal-pointer {
+  stroke: #17171a;
+  stroke-width: 2.4;
+  stroke-linecap: round;
+}
+
+/* buttons pressed into the panel, as a plugin's: a row of them fills its width, each as tall as the
+   others, and what's on is lit */
+.convo .agent-view .btn.small {
+  min-height: 30px;
+  border: 1px solid #0c0c0e;
+  border-radius: 7px;
+  background: linear-gradient(180deg, #45454b 0%, #323237 100%);
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 0.16),
+    0 1px 2px rgb(0 0 0 / 0.45);
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.convo .agent-view .btn.small svg {
+  color: var(--lamp);
+}
+
+.convo .agent-view .btn.small:active {
+  background: #29292d;
+  box-shadow: inset 0 1px 4px rgb(0 0 0 / 0.6);
+}
+
+.convo .agent-view .btn.small.on {
+  background: linear-gradient(180deg, color-mix(in srgb, var(--lamp) 70%, white), var(--lamp));
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 0.5),
+    0 0 10px color-mix(in srgb, var(--lamp) 40%, transparent);
+  color: #1a1408;
+}
+
+.convo .agent-view .btn.small.on svg {
+  color: inherit;
+}
+
+@media (hover: hover) {
+  .convo .agent-view .btn.small:not(.on):enabled:hover {
+    background: linear-gradient(180deg, #505057 0%, #3a3a40 100%);
+  }
+}
+
+.convo .agent-view:not([data-measuring]) :is(.v-row.buttons, .seg):not([data-cols]) {
+  display: flex;
+  align-self: stretch;
+}
+
+.convo .agent-view:not([data-measuring]) :is(.v-row.buttons, .seg):not([data-cols]) > .btn {
+  flex: 1 1 auto;
+}
+
+/* (a switch on its own, or two, no wider than they need: what's lit is its state, not a thing to do) */
+.convo .agent-view:not([data-measuring]) .v-row.switches:not([data-cols]) > .btn {
+  flex: 0 1 auto;
+}
+
+.convo .agent-view .seg {
+  gap: 4px;
+  border: 0;
+  background: none;
+  box-shadow: none;
+}
+
+.convo .agent-view .seg > .btn {
+  border-radius: 7px;
 }
 
 /* a choice that doesn't fit on one line (ui/view-fit.ts): its options in even columns (--cols) that fill
@@ -5545,6 +5769,30 @@ button.list-item {
   margin: 0 -9px;
 }
 
+/* on its own in a view, a list or a table is a panel too */
+.convo .agent-view > .v-list,
+.convo .agent-view > .v-table {
+  margin: 2px 0 0;
+  border: 1px solid #0c0c0e;
+  border-radius: 10px;
+  background: linear-gradient(180deg, #35353a 0%, #2a2a2e 100%);
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 0.1),
+    0 2px 6px rgb(0 0 0 / 0.35);
+}
+
+.convo .agent-view > .v-list {
+  padding: 4px;
+}
+
+.convo .agent-view > .v-table {
+  padding: 6px 4px 6px 12px;
+}
+
+.convo .v-list .item + .item {
+  box-shadow: 0 -1px 0 rgb(255 255 255 / 0.05);
+}
+
 .convo .v-list .item {
   width: 100%;
   border: 0;
@@ -5581,7 +5829,7 @@ button.list-item {
 
 .convo .v-list button.item:hover,
 .convo .v-list button.item:focus-visible {
-  background: var(--bg-3);
+  background: var(--bg-5);
 }
 
 .convo .v-list .item.static {
@@ -5590,7 +5838,7 @@ button.list-item {
 
 .convo .v-list .item > svg {
   flex: none;
-  color: var(--text-2);
+  color: var(--lamp);
 }
 
 /* at the row's end */
@@ -5600,7 +5848,7 @@ button.list-item {
 }
 
 .convo .v-list .item.on {
-  background: var(--bg-3);
+  background: var(--bg-5);
 }
 
 .convo .v-list .item:disabled {
@@ -5628,8 +5876,8 @@ button.list-item {
 }
 
 .convo .v-table td {
-  padding: 3px 8px 3px 0;
-  border-top: 1px solid var(--line-2);
+  padding: 5px 8px 5px 0;
+  border-top: 1px solid rgb(255 255 255 / 0.06);
   color: var(--text);
   vertical-align: middle;
 }
@@ -5641,9 +5889,24 @@ button.list-item {
   white-space: nowrap;
 }
 
+.convo .v-table th.num,
+.convo .v-table td:last-child:has(> .btn) {
+  text-align: right;
+}
+
 .convo .v-table td.num {
+  color: var(--lamp);
+  font: 500 11.5px var(--mono);
   font-variant-numeric: tabular-nums;
   text-align: right;
+}
+
+.convo .v-table tr:first-child > td {
+  border-top-color: transparent;
+}
+
+.convo .v-table thead + tbody tr:first-child > td {
+  border-top-color: rgb(255 255 255 / 0.1);
 }
 
 /* a table still wider than its place scrolls sideways */
@@ -5666,17 +5929,82 @@ button.list-item {
 
 .convo .v-slider .v-label {
   min-width: 0;
-  color: var(--text-2);
+  color: var(--ink-2);
   overflow-wrap: break-word;
 }
 
+/* the faders' slot, lit as far as it's set, and their cap stood up */
 .convo .v-slider input {
   min-width: 0;
+  height: 24px;
+  margin: 0;
+  appearance: none;
+  background: none;
+  cursor: ew-resize;
+}
+
+.convo .v-slider input::-webkit-slider-runnable-track {
+  height: 5px;
+  border-radius: 3px;
+  background:
+    linear-gradient(
+      90deg,
+      transparent var(--from, 0%),
+      var(--lamp) var(--from, 0%),
+      var(--lamp) var(--to, 0%),
+      transparent var(--to, 0%)
+    ),
+    #07090b;
+  box-shadow:
+    inset 0 1px 2px #000,
+    0 1px 0 rgb(255 255 255 / 0.06);
+}
+
+.convo .v-slider input::-moz-range-track {
+  height: 5px;
+  border-radius: 3px;
+  background:
+    linear-gradient(
+      90deg,
+      transparent var(--from, 0%),
+      var(--lamp) var(--from, 0%),
+      var(--lamp) var(--to, 0%),
+      transparent var(--to, 0%)
+    ),
+    #07090b;
+  box-shadow:
+    inset 0 1px 2px #000,
+    0 1px 0 rgb(255 255 255 / 0.06);
+}
+
+.convo .v-slider input::-webkit-slider-thumb {
+  width: 13px;
+  height: 20px;
+  margin-top: -7.5px;
+  appearance: none;
+  border: 1px solid #000;
+  border-radius: var(--radius-s);
+  background:
+    linear-gradient(90deg, transparent 5px, #1b1b1e 5px, #1b1b1e 6.5px, transparent 6.5px),
+    linear-gradient(90deg, #f3f3f4 0%, #b9b9be 42%, #97979d 58%, #d4d4d8 100%);
+  box-shadow: 0 2px 4px rgb(0 0 0 / 0.6);
+}
+
+.convo .v-slider input::-moz-range-thumb {
+  box-sizing: border-box;
+  width: 13px;
+  height: 20px;
+  border: 1px solid #000;
+  border-radius: var(--radius-s);
+  background:
+    linear-gradient(90deg, transparent 5px, #1b1b1e 5px, #1b1b1e 6.5px, transparent 6.5px),
+    linear-gradient(90deg, #f3f3f4 0%, #b9b9be 42%, #97979d 58%, #d4d4d8 100%);
+  box-shadow: 0 2px 4px rgb(0 0 0 / 0.6);
 }
 
 .convo .v-slider .v-value {
   min-width: 64px;
-  color: var(--text-2);
+  color: var(--lamp);
   font-family: var(--mono);
   font-size: 11.5px;
   text-align: right;
@@ -5718,33 +6046,42 @@ button.list-item {
   container-type: normal;
 }
 
+/* a chart, notes and a waveform are displays, as a plugin window's: dark, set into the panel, what a chart
+   says under the pointer lit as the transport's is */
+.convo .v-chart,
+.convo .v-span {
+  overflow: hidden;
+  border: 0;
+  border-radius: 8px;
+  background: linear-gradient(118deg, rgb(255 255 255 / 0.05), transparent 34%), var(--glass);
+  box-shadow:
+    inset 0 2px 8px rgb(0 0 0 / 0.8),
+    0 0 0 1px #000,
+    0 2px 0 rgb(255 255 255 / 0.06);
+}
+
 .convo .v-chart canvas {
   display: block;
   width: 100%;
-  border-radius: var(--radius);
-  background: var(--bg-1);
 }
 
 .convo .v-chart-note {
-  padding-top: 3px;
-  color: var(--text-3);
-  font-size: 11.5px;
+  min-height: 20px;
+  padding: 0 8px 4px;
+  color: var(--lamp);
+  font: 500 11px / 16px var(--mono);
 }
 
 .convo .v-span {
   display: block;
   width: 100%;
-  height: 44px;
+  height: 46px;
   padding: 0;
-  overflow: hidden;
-  border: 1px solid var(--line-2);
-  border-radius: var(--radius);
-  background: none;
   cursor: pointer;
 }
 
 .convo .v-span:hover {
-  border-color: var(--line-3);
+  filter: brightness(1.15);
 }
 
 .convo .v-span.muted {
@@ -10581,7 +10918,7 @@ html[data-layout="phone-landscape"] .toasts {
 
 .remote-marker-list .at {
   min-width: 64px;
-  color: var(--lcd-text);
+  color: var(--lamp);
 }
 
 .remote-marker-list .name {

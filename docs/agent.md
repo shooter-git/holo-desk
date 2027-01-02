@@ -1636,11 +1636,19 @@ server and the studio, and importing only `@holo/session`.
 
 **Blocks:** `text` (and `quiet`), `row`, `group` (with a `title`), `list` (rows of `text`, `detail`, and a
 `do`), `table` (`head`, `rows` of words, numbers, or a text, button, slider or toggle), `button`
-(a label and a `do`), `choice` (a switch of two to six options: the one clicked stays lit), `slider` and
+(a label and a `do`), `choice` (a switch of two to six options: the one clicked stays lit, or where each sets a value, the one
+the song has), `slider` (drawn
+as a knob with `knob`, but for a volume or a send, which travel as faders) and
 `toggle` (bound to a setting), `chart` (points `{y, x?, label?, go?}`, as a `line`, `bars` or `dots`,
 with a `unit`, `min`, `max` and a `ref` line), `notes` and `wave` (a few bars of a track's notes, or its
 recording, as the song is or as a version had it). A recording's `notes` are its sung notes where they play
 now, faint where they were sung when an edit moved them, so a shifted or tuned take shows its edit.
+
+**How they're drawn** is the studio's, never the agent's to say (`apps/web/src/ui/AgentView.tsx`): a group is a
+plugin's panel, its title beside a lit badge in its track's colour when everything in it is one track's, else the
+lamp's gold, numbered where a view has more than one; settings in turn at the top of a view share a panel, and knobs in turn sit side by side; a
+chart, notes and a waveform are displays, as a plugin window's; its knobs are the plugins' metal ones, and a
+slider has a metal cap.
 
 **Actions** (`do`): `play` (bars `from` to `to` of a version, or of the song as it is, with some tracks
 `solo`; clicked again it stops), `go` (a bar, a track, a region, a track's `notes` from one position to

@@ -49,7 +49,7 @@ function Rendered({ c, r, kind, turn }: { c: number; r: number; kind: keyof type
 /** How far from the center a rendered knob's cap reaches, for a body `r` across. */
 const capOf = (r: number, kind: keyof typeof RENDERS) => (r * RENDERS[kind].cap) / RENDERS[kind].body;
 
-export type KnobStyle = 'line' | 'console' | 'xs' | 'skirt' | 'plate' | 'chicken' | 'alu';
+export type KnobStyle = 'line' | 'console' | 'xs' | 'skirt' | 'plate' | 'chicken' | 'alu' | 'metal';
 
 /**
  * A plugin window's panel, for the knobs and settings in it: its skin and its knob (none outside a window);
@@ -323,6 +323,24 @@ function Xs(p: FaceProps) {
   );
 }
 
+/** Brushed metal with a dark line, and round it a track lit in the lamp's color: small, to sit beside its words. */
+function Metal(p: FaceProps) {
+  const { c, arc } = geometry(p.size);
+  const R = p.size / 2;
+  const a = START + p.u * SWEEP;
+  const z = START + p.zero * SWEEP;
+  const lit = a >= z ? arc(R + 4, z, a) : arc(R + 4, a, z);
+  return (
+    <>
+      <path d={arc(R + 4, START, START + SWEEP)} className="metal-track" />
+      {lit && <path d={lit} className="metal-glow" />}
+      {lit && <path d={lit} className="metal-arc" />}
+      <Rendered c={c} r={R} kind="alu" />
+      {pointer(p, R * 0.15, capOf(R, 'alu') * 0.92, 'metal-pointer')}
+    </>
+  );
+}
+
 const FACES: Record<KnobStyle, (p: FaceProps) => ReactNode> = {
   line: Line,
   console: ConsoleKnob,
@@ -331,6 +349,7 @@ const FACES: Record<KnobStyle, (p: FaceProps) => ReactNode> = {
   plate: Plate,
   chicken: Chicken,
   alu: Alu,
+  metal: Metal,
 };
 
 /** A knob's picture in a style. */

@@ -313,3 +313,12 @@ describe('a setting a view binds', () => {
     expect(bindingText(pan, -0.5)).toBe('L 32');
   });
 });
+
+describe('a slider drawn as a knob', () => {
+  const at = { track: 'Vocal', param: 'pitch.amount' };
+  it('keeps the word, and takes nothing else for it', () => {
+    expect(checkView([{ slider: at, knob: true }])).toEqual({ ok: true, blocks: [{ slider: at, knob: true }] });
+    expect(checkView([{ slider: at, knob: false }])).toEqual({ ok: true, blocks: [{ slider: at }] });
+    expect(checkView([{ slider: at, knob: 'big' }])).toMatchObject({ ok: false });
+  });
+});

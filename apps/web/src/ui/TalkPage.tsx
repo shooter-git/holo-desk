@@ -23,7 +23,8 @@
  * opens the chooser under the conversation (ui/AgentChooser.tsx). Where the conversation changed hands,
  * a line between two turns says so.
  *
- * Earlier turns are a line each, opened with a tap; the newest is whole. A conversation shorter than
+ * Earlier turns are a line each, with when it was asked, opened with a tap; the newest is whole. A panel
+ * the agent made in any of them is found by typing its name (app/agent-panels.ts): its turn opens at it. A conversation shorter than
  * the page gives the room it leaves to its earlier turns, which show more lines of themselves
  * (ui/turn-room.ts). While a request works its turn says what it's on, how long it has worked, and Stop. A window opened after it (a plugin's, an
  * instrument's) goes over it, whole: on a phone it's a sheet over everything, on a tablet it floats,
@@ -38,8 +39,9 @@
  * upright, and a reply's go or command does where it covers the studio. The song plays on.
  */
 import { ChevronRight, PanelRightClose } from 'lucide-react';
-import { Fragment, type RefObject, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { conversation, type Exchange, showChooser, stopJob, useAgent } from '../app/agent.ts';
+import { Fragment, type RefObject, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { conversation, type Exchange, serverNow, showChooser, stopJob, useAgent } from '../app/agent.ts';
+import type { MadePanel } from '../app/agent-panels.ts';
 import { type Layout, useLayout } from '../app/layout.ts';
 import { useSeenOnHost } from '../app/notify.ts';
 import { pageCovers, windowOpened } from '../app/page-layout.ts';
@@ -52,6 +54,7 @@ import { movedLine } from './agent-chooser.ts';
 import { atEnd, typing, useShownRoom, watchShown } from './bar-swipe.ts';
 import { CommandField, CommandList, TakeNotice, useCommandField } from './command-field.tsx';
 import { useHoldToSeeThrough, useSwipeToClose } from './page-swipe.ts';
+import { saidAtFull, saidDay } from './said-at.ts';
 import { TalkBody } from './talk.tsx';
 import { useTurnRoom } from './turn-room.ts';
 
@@ -182,6 +185,17 @@ function after(ex: Exchange): string {
   return ex.reply?.split('\n')[0] ?? ex.label ?? '';
 }
 
+/** How long a panel that was found stays lit. */
+const LIT_MS = 1400;
+
+/** A panel scrolled to, in the middle where it fits (from its top where it doesn't), and lit for a moment. */
+function showPanel(el: Element): void {
+  const room = el.closest('.talk-thread')?.clientHeight ?? 0;
+  el.scrollIntoView({ block: el.getBoundingClientRect().height > room ? 'start' : 'center' });
+  el.setAttribute('data-found', '');
+  window.setTimeout(() => el.removeAttribute('data-found'), LIT_MS);
+}
+
 /** An earlier turn: a line (the request, then the start of the reply), opened with a tap to show it whole. */
 function Turn({
   ex,
@@ -196,6 +210,7 @@ function Turn({
   project: string;
   busy: boolean;
 }) {
+  const now = serverNow();
   return (
     <div className={`talk-turn${open ? ' open' : ''}`} data-turn={ex.job ?? undefined}>
       {/* (open, its words are under it, so the row is named for them) */}
@@ -209,6 +224,11 @@ function Turn({
       >
         <ChevronRight className="chev" aria-hidden="true" />
         <span className="you">{ex.request}</span>
+        {!open && (
+          <time className="when" dateTime={new Date(ex.at).toISOString()} title={saidAtFull(ex.at, { now })}>
+            {saidDay(ex.at, { now })}
+          </time>
+        )}
         {!open && <span className="said">{after(ex)}</span>}
       </button>
       {/* (what the reply shows is drawn only for a turn that's open) */}
@@ -224,7 +244,13 @@ function Turn({
 /** `docks`: it's a desktop's dock; `leaving`, that dock closed and sliding in (it takes nothing meanwhile). */
 export function TalkPage({ docks = false, leaving = false }: { docks?: boolean; leaving?: boolean }) {
   const layout = useLayout();
-  const f = useCommandField({ mode: 'page' });
+  // a panel found by typing: its turn opens at it (put down once it has been shown)
+  const [panel, setPanel] = useState<MadePanel | null>(null);
+  const openPanel = useCallback((p: MadePanel) => {
+    setPanel({ ...p });
+    setOpened((was) => (was.has(p.turn) ? was : new Set([...was, p.turn])));
+  }, []);
+  const f = useCommandField({ mode: 'page', openPanel });
   const talk = conversation(
     useAgent((a) => a),
     f.project,
@@ -366,6 +392,22 @@ export function TalkPage({ docks = false, leaving = false }: { docks?: boolean; 
     stuck.current = false;
     el.scrollIntoView({ block: 'start' });
   }, [turn, talk.length]);
+
+  // a panel found: in sight and lit a moment. (A phone's keyboard goes first: it was typed for, and on a
+  // phone on its side the conversation is a line until it has.)
+  // biome-ignore lint/correctness/useExhaustiveDependencies: the field's element is read as it runs
+  useLayoutEffect(() => {
+    if (!panel) return;
+    if (layout !== 'desktop') f.field.current?.blur();
+    if (wide) return;
+    const at = thread.current?.querySelector(
+      `[data-turn="${CSS.escape(panel.turn)}"] [data-panel="${CSS.escape(panel.at)}"]`,
+    );
+    setPanel(null);
+    if (!at) return;
+    stuck.current = false;
+    showPanel(at);
+  }, [panel, wide, layout]);
 
   const toggle = (key: string) =>
     setOpened((was) => {

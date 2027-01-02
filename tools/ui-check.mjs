@@ -1710,6 +1710,20 @@ function viewFits() {
           `the words of “${words(el)}” run past it (${Math.round(w.width)} px of words in ${Math.round(r.width)} px)`,
         );
     }
+    // a bank of faders: each strip has its cap, its meter and its name, in rows as even as they go
+    for (const bank of view.querySelectorAll('.v-bank')) {
+      const strips = [...bank.querySelectorAll('.v-strip')];
+      const rows = new Map();
+      for (const s of strips) {
+        const top = Math.round(s.getBoundingClientRect().top);
+        rows.set(top, (rows.get(top) ?? 0) + 1);
+        for (const part of ['.fader-cap', 'canvas', '.v-name', '.v-db'])
+          if (![...s.querySelectorAll(part)].some(shown)) say(`“${words(s)}”: a fader’s ${part} isn’t there`);
+      }
+      const sizes = [...rows.values()];
+      if (sizes.length > 1 && Math.max(...sizes) - Math.min(...sizes) >= sizes.length)
+        say(`a bank’s ${strips.length} faders stand in uneven rows: ${sizes.join(', ')}`);
+    }
     // words a box hides: ellipsized, or clipped by it
     for (const el of view.querySelectorAll('span, div')) {
       const st = getComputedStyle(el);
@@ -1777,6 +1791,16 @@ function threadRoom() {
   const scrolls = thread.scrollHeight > thread.clientHeight + 1;
   const over = body.getBoundingClientRect().top - thread.getBoundingClientRect().top;
   if (!scrolls && over > 1) out.push(`${Math.round(over)} px is left blank over the conversation`);
+  // a folded turn says when it was asked, whole, at the end of its line (its request's, opened out)
+  for (const row of thread.querySelectorAll('.talk-turn:not(.open) > .talk-row')) {
+    const when = row.querySelector('.when');
+    const w = when?.getBoundingClientRect();
+    const r = row.getBoundingClientRect();
+    const you = row.querySelector('.you').getBoundingClientRect();
+    if (!w?.width || when.scrollWidth > when.clientWidth + 1) out.push('a folded turn doesn’t say when it was asked');
+    else if (w.right > r.right || r.right - w.right > 24) out.push(`“${when.textContent}” isn’t at its line’s end`);
+    else if (w.left < you.right - 1 || w.top > you.bottom) out.push(`“${when.textContent}” isn’t beside its request`);
+  }
   // when each was asked, and its copy button, inside its bubble and clear of what's under it
   for (const at of thread.querySelectorAll('.talk > .you .said-at')) {
     const a = at.getBoundingClientRect();
@@ -2276,6 +2300,14 @@ const NEWEST = {
                 { slider: { track: keys, param: 'pan' }, knob: true },
               ],
               title: 'The keys’ delay',
+            },
+            // a bank of faders, a name too long for its strip among them, and what an effect listens to
+            {
+              group: [
+                { faders: [...doc.tracks.slice(0, 5).map((t) => t.id), hall, 'master'] },
+                { select: { track: keys, param: `fx:${delay}:division` } },
+              ],
+              title: 'The balance',
             },
             {
               row: [

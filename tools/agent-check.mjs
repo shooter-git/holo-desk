@@ -485,6 +485,140 @@ const SCENARIOS = {
   },
 
   /**
+   * What a reply can hold of the mixer, and finding it again: a bank of faders and what a compressor
+   * listens to, made two requests ago, found by typing its panel's name, its message opened at it. Its fader
+   * moves the song's (one Undo puts it back), its menu sets the side chain; found again once folded. On a
+   * phone a finger moves a fader by its cap, and beside the cap leaves it as it is.
+   */
+  async panels({ ctx, id, token, device }) {
+    const page = await open(ctx, id);
+    const view = [
+      {
+        group: [{ faders: ['Bass', 'Drums', 'master'] }, { select: { track: 'Bass', param: 'compressor.sidechain' } }],
+        title: 'Low end',
+      },
+    ];
+    await ask(
+      page,
+      `standin: track_add {"name": "Bass"}; track_add {"name": "Drums"}; fx {"action": "add", "target": "Bass", "plugin": "compressor"}; finish ${JSON.stringify({ label: 'Low end', reply: 'The low end is yours', view })}`,
+    );
+    await page.locator('.talk-page .v-bank .v-strip').nth(2).waitFor();
+    for (const words of ['Another', 'And another']) {
+      await ask(page, `standin: finish ${words}`);
+      await page.locator('.talk.newest .reply', { hasText: words }).waitFor();
+    }
+    const song = () => api(`/api/projects/${id}`);
+    const bass = async () => (await song()).tracks.find((t) => t.name === 'Bass');
+    const find = async (on) => {
+      await field(on).fill('low end');
+      const row = on.locator('.talk-page [role="option"]').first();
+      await row.locator('.title', { hasText: /^Low end$/ }).waitFor();
+      if (!(await row.locator('.hint').innerText()).trim())
+        throw new Error('the panel’s row doesn’t say when it was made');
+      return row;
+    };
+    const inSight = (on) =>
+      until('the panel found isn’t in sight', () =>
+        on.evaluate(() => {
+          const r = document.querySelector('.talk-turn.open [data-panel]')?.getBoundingClientRect();
+          const t = document.querySelector('.talk-thread').getBoundingClientRect();
+          return !!r && r.top < t.bottom - 40 && r.bottom > t.top + 40;
+        }),
+      );
+    await find(page);
+    await field(page).press('Enter');
+    await inSight(page);
+    await page.locator('.talk-turn.open [data-panel][data-found]').waitFor();
+    if (await field(page).inputValue()) throw new Error('what was typed to find the panel is still in the field');
+
+    const cap = (on) => on.locator('.talk-turn.open .v-strip').first().locator('.fader-cap');
+    const at = async (loc) => {
+      const r = await loc.boundingBox();
+      return { x: r.x + r.width / 2, y: r.y + r.height / 2 };
+    };
+    const was = (await bass()).channel.volume;
+    const from = await at(cap(page));
+    await page.mouse.move(from.x, from.y);
+    await page.mouse.down();
+    await page.mouse.move(from.x, from.y + 15, { steps: 3 });
+    await page.mouse.move(from.x, from.y + 30, { steps: 3 });
+    await page.mouse.up();
+    await until('the fader didn’t move the song’s', async () => (await bass()).channel.volume < was - 1);
+    await page.locator('button[aria-label="Undo"]').first().click();
+    await until('one Undo didn’t put the fader back', async () => (await bass()).channel.volume === was);
+
+    await page.locator('.talk-turn.open .v-pick').click();
+    await page
+      .getByRole('menuitem', { name: 'Drums' })
+      .or(page.locator('.menu .item', { hasText: 'Drums' }))
+      .first()
+      .click();
+    await until('the menu didn’t set the side chain', async () => {
+      const p = await song();
+      const drums = p.tracks.find((t) => t.name === 'Drums').id;
+      const comp = p.tracks.find((t) => t.name === 'Bass').channel.inserts.find((x) => x.type === 'compressor');
+      return comp?.settings?.sidechain === drums;
+    });
+    // folded, and found again
+    await page.locator('.talk-turn.open .talk-row').click();
+    await page.locator('.talk-turn.open').waitFor({ state: 'detached' });
+    await (await find(page)).click();
+    await inSight(page);
+    await page.close();
+
+    const phones = await ctx.browser().newContext({
+      viewport: { width: 390, height: 844 },
+      deviceScaleFactor: 3,
+      isMobile: true,
+      hasTouch: true,
+    });
+    await phones.addInitScript(
+      ([t, d]) => {
+        try {
+          localStorage.setItem('holo:agent-token', t);
+          localStorage.setItem('holo:agent-device', d);
+        } catch {
+          // (a document with no storage of its own)
+        }
+      },
+      [token, device.id],
+    );
+    try {
+      const phone = await phones.newPage();
+      phone.setDefaultTimeout(15_000);
+      await phone.goto(`${base}/?project=${id}`);
+      await phone.getByRole('button', { name: 'Start the studio' }).tap();
+      await phone.locator('.track-row').first().waitFor();
+      await phone.locator('button[aria-label^="Commands"]:visible').first().tap();
+      await field(phone).waitFor();
+      await (await find(phone)).tap();
+      await inSight(phone);
+      if (await phone.evaluate(() => document.activeElement?.matches('textarea')))
+        throw new Error('a phone’s keyboard is left up over the panel it found');
+      const touch = await phones.newCDPSession(phone);
+      const drag = async (p, dy) => {
+        const send = (type, y) =>
+          touch.send('Input.dispatchTouchEvent', { type, touchPoints: y === null ? [] : [{ x: p.x, y }] });
+        await send('touchStart', p.y);
+        for (let i = 1; i <= 6; i++) await send('touchMove', p.y + (dy * i) / 6);
+        await send('touchEnd', null);
+      };
+      const start = (await bass()).channel.volume;
+      // in the groove, away from the cap: the song's is left alone
+      const c = await at(cap(phone));
+      const groove = await phone.locator('.talk-turn.open .v-strip .fader').first().boundingBox();
+      await drag({ x: c.x, y: groove.y + groove.height - 12 }, -40);
+      await phone.waitForTimeout(600);
+      if ((await bass()).channel.volume !== start) throw new Error('a swipe beside a fader’s cap moved it');
+      await inSight(phone);
+      await drag(await at(cap(phone)), 30);
+      await until('a finger on the cap didn’t move the fader', async () => (await bass()).channel.volume < start - 1);
+    } finally {
+      await phones.close();
+    }
+  },
+
+  /**
    * A request's words can be copied, as its reply's can: the newest turn's, and an earlier turn's once
    * it's opened, said under its row (a button, which a finger can't select in); the row still folds it.
    * Selected with the mouse on a computer's dock; on a phone's page, where a held finger selects, they

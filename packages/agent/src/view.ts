@@ -12,7 +12,17 @@
  * once more and draws it (apps/web/src/ui/AgentView.tsx). It imports only @holo/session, so it runs
  * in a browser too.
  */
-import { type Channel, formatParam, type Op, type ParamDef, type Plugin, type Project, pluginDef } from '@holo/session';
+import {
+  type Channel,
+  formatParam,
+  type Op,
+  type ParamDef,
+  type Plugin,
+  type Project,
+  pluginDef,
+  shownBuses,
+  sidechainOf,
+} from '@holo/session';
 
 // ---- the format ----
 
@@ -54,7 +64,7 @@ export interface Play {
 /**
  * A setting of a channel: `track` is a track's, a bus's id or "master" (resolved), and `param` one
  * of volume, pan, mute, solo, send:<bus id>, fx:<plugin id>:<param id>, on:<plugin id> (the plugin
- * on, 1, or bypassed, 0).
+ * on, 1, or bypassed, 0), or, for a select alone, listen:<plugin id> (its side chain).
  */
 export interface Binding {
   track: string;
@@ -104,6 +114,10 @@ export type Block =
   /** (`knob`: drawn as a knob, as a plugin's window has it.) */
   | { slider: Binding; label?: string; min?: number; max?: number; knob?: boolean }
   | { toggle: Binding; label?: string }
+  /** A setting of names (a filter's type), or what a plugin listens to (its side chain), from a menu. */
+  | { select: Binding; label?: string }
+  /** Channels side by side as the Mixer has them: each its level on an upright fader, its meter, mute and solo. */
+  | { faders: string[] }
   | { chart: Point[]; kind?: ChartKind; unit?: string; min?: number; max?: number; ref?: number }
   | { notes: Span }
   | { wave: Span };
@@ -140,6 +154,8 @@ export const KINDS = [
   'choice',
   'slider',
   'toggle',
+  'select',
+  'faders',
   'chart',
   'notes',
   'wave',
@@ -163,6 +179,8 @@ export const LIMITS = {
   tableRows: 24,
   tableColumns: 6,
   choices: 6,
+  /** Channels in a bank of faders. */
+  faders: 10,
   points: 256,
   solo: 16,
   text: 400,
@@ -184,7 +202,7 @@ export const LIMITS = {
 export const VERSION_NAME = /^[\p{L}\p{N}][\p{L}\p{N} .,'’()+#&/–—-]{0,39}$/u;
 
 /** The settings a resolved binding names. */
-const RESOLVED_PARAM = /^(volume|pan|mute|solo|send:[^:\s]+|fx:[^:\s]+:[^:\s]+|on:[^:\s]+)$/;
+const RESOLVED_PARAM = /^(volume|pan|mute|solo|send:[^:\s]+|fx:[^:\s]+:[^:\s]+|on:[^:\s]+|listen:[^:\s]+)$/;
 
 // ---- checking it ----
 
@@ -487,6 +505,19 @@ export function checkView(input: unknown, strict = false): ViewCheck {
         const label = optText(at, o.label, LIMITS.label, 'its label');
         return { toggle: binding(`${at}.toggle`, o.toggle), ...(label ? { label } : {}) };
       }
+      case 'select': {
+        fields(at, o, ['select', 'label']);
+        const label = optText(at, o.label, LIMITS.label, 'its label');
+        return { select: binding(`${at}.select`, o.select), ...(label ? { label } : {}) };
+      }
+      case 'faders': {
+        fields(at, o, ['faders']);
+        if (!Array.isArray(o.faders) || !o.faders.length)
+          fail(at, 'faders is a list of channels: tracks, buses or "master"');
+        const list = o.faders as unknown[];
+        if (list.length > LIMITS.faders) fail(at, `at most ${LIMITS.faders} faders`);
+        return { faders: [...new Set(list.map((t, i) => ref(`${at}.faders[${i}]`, t, 'a channel')))] };
+      }
       case 'chart': {
         fields(at, o, ['chart', 'kind', 'unit', 'min', 'max', 'ref']);
         if (!Array.isArray(o.chart) || !o.chart.length)
@@ -600,7 +631,7 @@ export function checkDock(input: unknown, strict = false): ViewCheck {
 
 /** What a view refers to, each kind of reference mapped (the agent resolves names, the studio reads them). */
 export interface RefMap {
-  track?: (name: string, role: 'span' | 'go' | 'solo') => string;
+  track?: (name: string, role: 'span' | 'go' | 'solo' | 'faders') => string;
   binding?: (b: Binding) => Binding;
   go?: (g: Go) => Go;
   version?: (name: string) => string;
@@ -649,6 +680,8 @@ export function mapRefs(blocks: readonly Block[], map: RefMap): Block[] {
     if ('choice' in b) return { choice: b.choice.map((c) => ({ ...c, do: act(c.do) })) };
     if ('slider' in b) return { ...b, slider: bind(b.slider) };
     if ('toggle' in b) return { ...b, toggle: bind(b.toggle) };
+    if ('select' in b) return { ...b, select: bind(b.select) };
+    if ('faders' in b) return { faders: b.faders.map((t) => track(t, 'faders')) };
     if ('chart' in b) return { ...b, chart: b.chart.map((p) => (p.go ? { ...p, go: goOf(p.go) } : p)) };
     if ('notes' in b) return { notes: span(b.notes) };
     if ('wave' in b) return { wave: span(b.wave) };
@@ -843,4 +876,61 @@ export function bindingOps(project: Project, b: Binding, value: number): Op[] {
       },
     ];
   return [];
+}
+
+// ---- a setting chosen from a menu ----
+
+/** What a select offers now: each option's value and words (a track's with its colour), and which it is. */
+export interface SelectInfo {
+  /** The channel's name ("Bass") and the setting's ("Compressor: Side chain"). */
+  channel: string;
+  name: string;
+  options: { value: string; label: string; color?: string }[];
+  value: string;
+}
+
+/** What a select is bound to, in the song as it is: a parameter of names, or a plugin's side chain. Null for anything else. */
+export function selectInfo(project: Project, b: Binding): SelectInfo | null {
+  const ch = channelOf(project, b.track);
+  if (!ch) return null;
+  const listen = /^listen:([^:]+)$/.exec(b.param);
+  if (!listen) {
+    const info = bindingInfo(project, b);
+    if (!info?.options) return null;
+    return {
+      channel: info.channel,
+      name: info.name,
+      options: info.options.map((label, i) => ({ value: String(i), label })),
+      value: String(Math.round(info.value)),
+    };
+  }
+  const plugin = ch.channel.inserts.find((p) => p.id === listen[1]);
+  const def = plugin && pluginDef(plugin.type);
+  if (!plugin || !def?.sidechain) return null;
+  return {
+    channel: ch.name,
+    name: `${def.name}: Side chain`,
+    // (never its own strip's: that's its own sound, the first)
+    options: [
+      { value: '', label: 'Its own sound' },
+      ...project.tracks
+        .filter((t) => t.id !== b.track)
+        .map((t) => ({ value: t.id, label: t.inactive ? `${t.name} (inactive)` : t.name, color: t.color })),
+      ...shownBuses(project)
+        .filter((x) => x.id !== b.track)
+        .map((x) => ({ value: x.id, label: x.name })),
+    ],
+    value: sidechainOf(plugin) ?? '',
+  };
+}
+
+/** The ops that choose an option of a select's. Empty when it's gone from the song, or isn't one of them. */
+export function selectOps(project: Project, b: Binding, value: string): Op[] {
+  const info = selectInfo(project, b);
+  if (!info?.options.some((o) => o.value === value)) return [];
+  const listen = /^listen:([^:]+)$/.exec(b.param);
+  if (!listen) return bindingOps(project, b, Number(value));
+  return [
+    { op: 'updatePlugin', target: b.track, plugin: listen[1] as string, patch: { settings: { sidechain: value } } },
+  ];
 }

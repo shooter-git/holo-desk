@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { newPlugin } from '@holo/session';
+import { applyOps, newPlugin } from '@holo/session';
 import { describe, expect, it } from 'vitest';
 import {
   type Block,
@@ -12,6 +12,8 @@ import {
   checkView,
   LIMITS,
   mapRefs,
+  selectInfo,
+  selectOps,
   viewCommands,
   viewVersions,
 } from '../src/view.ts';
@@ -193,6 +195,26 @@ describe('a reply’s view, checked', () => {
     expect(error([{ choice: [{ label: 'Only', do: { keep: 'before' } }] }])).toMatch(/at least two/);
   });
 
+  it('takes a menu and a bank of faders', () => {
+    expect(
+      checkView([
+        { select: { track: 'Bass', param: 'compressor.sidechain' }, label: 'Listens to' },
+        { faders: ['Vocal', 'Vocal', 'master'] },
+      ]),
+    ).toEqual({
+      ok: true,
+      blocks: [
+        { select: { track: 'Bass', param: 'compressor.sidechain' }, label: 'Listens to' },
+        { faders: ['Vocal', 'master'] },
+      ],
+    });
+    expect(error([{ faders: [] }])).toMatch(/faders is a list of channels/);
+    expect(error([{ faders: Array.from({ length: 11 }, (_, i) => `T${i}`) }])).toMatch(/at most 10 faders/);
+    expect(error([{ faders: ['A'], label: 'x' }])).toMatch(/label/);
+    expect(checkView([{ select: { track: 't', param: 'listen:fx_1' } }], true).ok).toBe(true);
+    expect(checkDock([{ select: { track: 't', param: 'listen:fx_1' } }], true).ok).toBe(false);
+  });
+
   it('wants resolved references when strict', () => {
     const named = [{ slider: { track: 'Vocal', param: 'pitch.amount' } }];
     expect(checkView(named).ok).toBe(true);
@@ -279,6 +301,47 @@ describe('a setting a view binds', () => {
     expect(bindingInfo(p, { track: 'master', param: 'solo' })).toBeNull();
     expect(bindingInfo(p, { track: 'trk_gone', param: 'volume' })).toBeNull();
     expect(bindingInfo(p, { track: 'trk_strings', param: 'fx:fx_gone:mix' })).toBeNull();
+  });
+
+  it('offers what a plugin can listen to, and sets it', () => {
+    const p = withPlugin();
+    const strings = p.tracks.find((t) => t.id === 'trk_strings');
+    strings?.channel.inserts.push({ ...newPlugin('compressor'), id: 'fx_comp' });
+    const b = { track: 'trk_strings', param: 'listen:fx_comp' };
+    const info = selectInfo(p, b);
+    expect(info?.options[0]).toEqual({ value: '', label: 'Its own sound' });
+    expect(info?.value).toBe('');
+    // every other track and bus, never its own
+    expect(info?.options.slice(1).map((o) => o.value)).toEqual([
+      ...p.tracks.filter((t) => t.id !== 'trk_strings').map((t) => t.id),
+      ...p.buses.map((x) => x.id),
+    ]);
+    const ops = selectOps(p, b, 'bus_room');
+    expect(ops).toEqual([
+      {
+        op: 'updatePlugin',
+        target: 'trk_strings',
+        plugin: 'fx_comp',
+        patch: { settings: { sidechain: 'bus_room' } },
+      },
+    ]);
+    expect(selectInfo(applyOps(p, ops), b)?.value).toBe('bus_room');
+    expect(selectOps(p, b, 'trk_strings')).toEqual([]);
+    expect(selectOps(p, b, 'trk_gone')).toEqual([]);
+    // a reverb listens to nothing but its own, and a number isn't a menu's
+    expect(selectInfo(p, { track: 'trk_strings', param: 'listen:fx_rev' })).toBeNull();
+    expect(selectInfo(p, { track: 'trk_strings', param: 'volume' })).toBeNull();
+  });
+
+  it('offers a setting’s names', () => {
+    const p = withPlugin();
+    const strings = p.tracks.find((t) => t.id === 'trk_strings');
+    strings?.channel.inserts.push({ ...newPlugin('delay'), id: 'fx_del' });
+    const b = { track: 'trk_strings', param: 'fx:fx_del:division' };
+    const info = selectInfo(p, b);
+    expect(info?.options.length).toBeGreaterThan(2);
+    expect(selectOps(p, b, '1')[0]).toMatchObject({ op: 'updatePlugin', plugin: 'fx_del' });
+    expect(selectOps(p, b, '99')).toEqual([]);
   });
 
   it('sets it with the ops the mixer uses, clamped to its range', () => {

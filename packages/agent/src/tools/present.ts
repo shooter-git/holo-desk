@@ -20,6 +20,7 @@ import {
   mapRefs,
   PREVIOUS,
   type RefMap,
+  selectInfo,
   viewCommands,
 } from '../view.ts';
 import { barTick, channelRef, position, type ToolContext, ToolError, trackRef } from './common.ts';
@@ -27,7 +28,7 @@ import { pluginRef } from './mix.ts';
 
 /** The settings a binding can name, said the same way in the tool's description and its refusals. */
 export const PARAMS_TEXT =
-  'volume, pan, mute, solo, send:BUS, TYPE.PARAM (a plugin\'s setting: "pitch.amount", "eq#2.hsGain"; the plugins tool lists them) or TYPE.on (the plugin on or bypassed)';
+  'volume, pan, mute, solo, send:BUS, TYPE.PARAM (a plugin\'s setting: "pitch.amount", "eq#2.hsGain"; the plugins tool lists them) or TYPE.on (the plugin on or bypassed); in a select also TYPE.sidechain (what it listens to)';
 
 /** A binding's setting from the model's words, resolved on its channel. */
 function bindingParam(project: Project, track: string, spec: string): string {
@@ -60,6 +61,10 @@ function bindingParam(project: Project, track: string, spec: string): string {
     );
   if (/^(on|bypass)$/i.test(id)) return `on:${plugin.id}`;
   const def = pluginDef(plugin.type);
+  if (/^side.?chain$/i.test(id)) {
+    if (!def?.sidechain) throw new ToolError(`${def?.name ?? plugin.type} can't take a side chain`);
+    return `listen:${plugin.id}`;
+  }
   const param =
     def?.params.find((p) => p.id === id) ?? def?.params.find((p) => p.name.toLowerCase() === id.toLowerCase());
   if (!def || !param)
@@ -135,6 +140,7 @@ function goOf(refs: Refs, g: Go): Go {
 function checkBlock(refs: Refs, b: Block): void {
   const { project } = refs;
   const info = (bind: Binding) => {
+    if (bind.param.startsWith('listen:')) throw new ToolError('What a plugin listens to is chosen from a select');
     const i = bindingInfo(project, bind);
     if (!i) throw new ToolError('That setting is gone from the song');
     return i;
@@ -171,7 +177,7 @@ function checkBlock(refs: Refs, b: Block): void {
     const i = info(b.slider);
     if (i.kind !== 'number')
       throw new ToolError(
-        `${i.channel}'s ${i.name} is ${i.kind === 'switch' ? 'on or off: use a toggle' : 'a choice of options: use a choice of set buttons'}`,
+        `${i.channel}'s ${i.name} is ${i.kind === 'switch' ? 'on or off: use a toggle' : 'a choice of options: use a select'}`,
       );
     for (const end of [b.min, b.max])
       if (end !== undefined && (end < i.min || end > i.max))
@@ -179,6 +185,13 @@ function checkBlock(refs: Refs, b: Block): void {
   } else if ('toggle' in b) {
     const i = info(b.toggle);
     if (i.kind !== 'switch') throw new ToolError(`${i.channel}'s ${i.name} isn't on or off: use a slider`);
+  } else if ('select' in b) {
+    if (!selectInfo(project, b.select)) {
+      const i = info(b.select);
+      throw new ToolError(
+        `${i.channel}'s ${i.name} isn't a choice of names: use a ${i.kind === 'switch' ? 'toggle' : 'slider'}`,
+      );
+    }
   } else if ('notes' in b) {
     span(b.notes.track, b.notes.from, 'notes');
   } else if ('wave' in b) {
@@ -212,7 +225,7 @@ export async function resolvePresentation(
   const refs: Refs = { project, middleC: ctx.middleC, versions: ctx.memory.versions, commands };
   // (the view's names and the dock's resolve the same way)
   const names: RefMap = {
-    track: (name) => trackRef(project, name).id,
+    track: (name, role) => (role === 'faders' ? channelRef(project, name).id : trackRef(project, name).id),
     binding: (b) => {
       const track = channelRef(project, b.track).id;
       return { track, param: bindingParam(project, track, b.param) };

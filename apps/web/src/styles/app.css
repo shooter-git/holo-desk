@@ -5294,6 +5294,17 @@ button.list-item {
   cursor: pointer;
 }
 
+/* (a panel the agent made: a light, in its track's colour) */
+.convo .item .made-lamp {
+  flex: none;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: #ffc95c;
+  box-shadow: 0 0 7px currentcolor;
+  color: #ffc95c;
+}
+
 .convo .item .title {
   min-width: 0;
   overflow: hidden;
@@ -5609,6 +5620,179 @@ button.list-item {
   text-align: left;
   white-space: normal;
   overflow-wrap: break-word;
+}
+
+/* a setting chosen from a menu: its name, and the one it has in a display */
+.convo .v-select {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  min-width: 0;
+}
+
+.convo .v-select .v-label {
+  flex: none;
+  max-width: 100%;
+  color: var(--ink-2);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.convo .v-pick {
+  display: flex;
+  flex: 1 1 140px;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  min-height: 32px;
+  padding: 4px 10px;
+  border: 1px solid #000;
+  border-radius: 7px;
+  background: #0b0b0c;
+  box-shadow:
+    inset 0 1px 4px #000,
+    0 1px 0 rgb(255 255 255 / 0.07);
+  color: var(--ink);
+  font: 600 13px / 1.3 var(--font);
+  text-align: left;
+  cursor: pointer;
+}
+
+.convo .v-pick .grow {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.convo .v-pick i {
+  flex: none;
+  width: 4px;
+  height: 14px;
+  border-radius: 2px;
+}
+
+.convo .v-pick svg {
+  flex: none;
+  color: var(--ink-2);
+}
+
+.convo .v-row > .v-select {
+  flex: 1 1 180px;
+}
+
+/* channels side by side, as the Mixer has them (their columns are AgentView.tsx's) */
+.convo .v-bank {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(54px, 1fr));
+  gap: 16px 10px;
+  min-width: 0;
+}
+
+.convo .v-row > .v-bank {
+  flex: 1 1 100%;
+}
+
+.convo .v-strip {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.convo .v-db {
+  color: var(--lamp);
+  font: 500 11px / 1 var(--mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.convo .v-run {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+/* (a finger up or down beside the cap scrolls the conversation) */
+.convo .v-run .fader {
+  touch-action: pan-y;
+}
+
+.convo .v-run .fader-cap {
+  touch-action: none;
+  border: 0;
+  background: none;
+  box-shadow: none;
+}
+
+/* its cap in metal, as the panel's knobs are; and round it, what a finger can take it by */
+.convo .v-run .fader-cap::before {
+  position: absolute;
+  inset: -4px 0;
+  border: 1px solid #000;
+  border-radius: 4px;
+  background: linear-gradient(180deg, #f3f3f4, #b9b9be 42%, #97979d 58%, #d4d4d8);
+  box-shadow: 0 3px 6px rgb(0 0 0 / 0.65);
+  content: "";
+}
+
+.convo .v-run .fader-cap::after {
+  position: absolute;
+  inset: -13px -8px;
+  content: "";
+}
+
+.convo .v-run .fader-cap-line {
+  left: 1px;
+  right: 1px;
+  height: 2px;
+  background: #1b1b1e;
+}
+
+.convo .v-run .fader-tick.zero {
+  background: rgb(255 201 92 / 0.35);
+}
+
+.convo .v-chips {
+  display: flex;
+  justify-content: center;
+  gap: 3px;
+  min-height: 18px;
+}
+
+.convo .v-name {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 92px;
+  padding: 5px 4px;
+  border-radius: 5px;
+  background: var(--stripe, #e9dcc0);
+  color: #14110a;
+  font-size: 11.5px;
+  font-weight: 650;
+  line-height: 1.2;
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+
+/* a panel found by typing its name: lit a moment as it comes into sight */
+.convo [data-found] {
+  outline: 2px solid var(--lamp, #ffc95c);
+  outline-offset: 1px;
+  animation: v-found 1.4s ease-out;
+}
+
+@keyframes v-found {
+  0%,
+  40% {
+    outline-color: #ffc95c;
+  }
+  100% {
+    outline-color: transparent;
+  }
 }
 
 .knob-face :is(.metal-track, .metal-arc, .metal-glow) {
@@ -6112,6 +6296,19 @@ button.list-item {
   }
   .convo .v-slider input {
     min-height: 44px;
+  }
+  .convo .v-pick {
+    min-height: 44px;
+  }
+  .convo .v-chips {
+    align-self: stretch;
+    min-height: 32px;
+  }
+  .convo .v-chips .chip {
+    flex: 1 1 0;
+    min-width: 0;
+    max-width: 40px;
+    padding: 0;
   }
 }
 
@@ -7006,6 +7203,24 @@ html[data-layout="phone-portrait"] .talk-head:has(.talk-done:focus-visible) {
   color: var(--text);
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* when it was asked: at the line's end (and, opened out, at the end of the request's) */
+.talk-row .when {
+  flex: none;
+  order: 1;
+  color: var(--text-2);
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.talk-turn:not(.open) > .talk-row[data-roomy] .when {
+  order: 0;
+  padding-top: 2px;
+}
+
+.talk-turn:not(.open) > .talk-row[data-roomy] .said {
+  order: 1;
 }
 
 /* with room to spare on the page (ui/turn-room.ts), a turn cut short shows more of itself: its request,
@@ -12197,6 +12412,7 @@ html[data-layout^="phone"] .view-item kbd {
   html[data-layout="desktop"] .talk-page[data-leaving],
   .talk-row .chev,
   .toast,
+  .convo [data-found],
   .plugin-window.sheet,
   .sheet-scrim,
   .songs-sheet,

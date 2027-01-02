@@ -700,9 +700,10 @@ data), or picked with the paperclip in the field (on a phone or a tablet, from y
 camera or your files). The reply is a sentence or two under the field, with a button when the agent needs your click:
 to install a pack, send the song to its creation or have the creation render it, bounce the song or export its stems, share
 the screen, take a photo or record from the microphone. Under the reply the agent shows what you'll want
-to do next with its work, composed in the studio's own buttons, switches, sliders and lists: play the
-original against its change, try the versions it made and keep one, set how much, or go to the bars it
-means. Nothing plays or moves until you click, unless you asked to see or hear something.
+to do next with its work, composed in the studio's own buttons, switches, knobs, menus and lists, and
+faders with their meters: play the original against its change, try the versions it made and keep one,
+set how much, balance the tracks as they play, or go to the bars it means. A panel it made stays in its
+message; type its name in the field and that message opens at it. Nothing plays or moves until you click, unless you asked to see or hear something.
 
 **Speak it.** The mic in the field records a request, up to two minutes; hum or sing a melody in
 the middle of it if you like ("add a vocal track to the second verse with this melody, *mm mm mm*, then

@@ -1545,7 +1545,7 @@ upright, in the keyboard's place).
 - **A phone's sheet** is put away with Done in its head, which stays as the rest scrolls, with a swipe down, or with a
   tap on the page, some of which always shows over it.
 - **The menu** has the harness's models (a field to type one in, where it lists none; one to find a model by
-  its name, where it lists more than a dozen), its efforts, Plan or
+  its name, where it lists more than a dozen), its efforts in a dropdown, Plan or
   API key for a harness with a key, the other harnesses that are ready with what each has left, why the
   rest aren't offered, and As in Settings. It offers what the chooser does (`offers`) and sends the same
   choice (`setChoice`), at once: one at a time, in the order picked. A harness with no defaults is sent once

@@ -2029,16 +2029,15 @@ function runsMenuFits() {
       out.push('the picker’s sheet has no Done in reach');
     if (box.top < 100) out.push(`the picker’s sheet leaves ${Math.round(box.top)} px over it to press`);
   }
-  // (each effort's word clear of its button's edges)
-  for (const el of menu.querySelectorAll('.runs-seg .btn')) {
-    const words = document.createRange();
-    words.selectNodeContents(el);
-    const room = el.getBoundingClientRect().width - words.getBoundingClientRect().width;
-    if (room < 6) out.push(`the menu’s “${el.textContent}” fills its button`);
-  }
-  for (const name of ['Model', 'Effort'])
-    if (menu.querySelectorAll(`[aria-label="${name}"] [aria-checked="true"]`).length !== 1)
-      out.push(`the menu doesn’t have one ${name} picked`);
+  if (menu.querySelectorAll('[aria-label="Model"] [aria-checked="true"]').length !== 1)
+    out.push('the menu doesn’t have one Model picked');
+  // the effort's dropdown says the one it runs at, inside the menu, and big enough to press
+  const effort = menu.querySelector('select[aria-label="Effort"]');
+  const e = effort?.getBoundingClientRect();
+  if (effort?.selectedOptions[0]?.textContent !== 'High')
+    out.push(`the menu’s Effort says “${effort?.selectedOptions[0]?.textContent}”`);
+  else if (e.left < box.left || e.right > box.right || e.width < 100 || (finger && e.height < 40))
+    out.push(`the menu’s Effort is ${Math.round(e.width)} by ${Math.round(e.height)} px`);
   const settings = [...menu.querySelectorAll('.runs-row')].at(-1);
   if (!settings?.textContent.startsWith('As in Settings')) out.push('the menu doesn’t end with As in Settings');
   if (settings?.getAttribute('aria-checked') !== 'true')

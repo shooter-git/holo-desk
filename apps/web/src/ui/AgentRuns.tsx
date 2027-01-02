@@ -8,7 +8,7 @@
  * from its command. On a phone the menu is a sheet from the foot of the screen, in the keyboard's place.
  */
 import { Check, ChevronDown } from 'lucide-react';
-import { type CSSProperties, type RefObject, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { type RefObject, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { type Auth, conversation, serverNow, setChoice, useAgent } from '../app/agent.ts';
 import { byDefault, MODEL, useHarnessesKnown } from './AgentChooser.tsx';
 import {
@@ -110,7 +110,7 @@ export function RunsPicker({
   );
 }
 
-const PRESSED = 'button:not(:disabled), input';
+const PRESSED = 'button:not(:disabled), input, select';
 
 /** The menu, over the field (`sheet`: a phone's, from the foot of the screen). */
 export function RunsMenu({
@@ -182,6 +182,8 @@ export function RunsMenu({
         return;
       }
       if (!root.current?.contains(document.activeElement)) return;
+      // (a dropdown's arrows are its own)
+      if (document.activeElement instanceof HTMLSelectElement && e.key !== 'Tab') return;
       const all = [...root.current.querySelectorAll<HTMLElement>(PRESSED)];
       const i = all.indexOf(document.activeElement as HTMLElement);
       const typing = document.activeElement instanceof HTMLInputElement;
@@ -306,31 +308,23 @@ export function RunsMenu({
               <TypedModel key={h.id} offer={pick} onModel={(model) => choose({ ...pick, model })} onError={setError} />
             )}
             {!!efforts?.length && (
-              <>
-                <div className="runs-title">Effort</div>
-                <div
-                  className="seg runs-seg"
-                  role="radiogroup"
+              <label className="runs-pair">
+                <span>Effort</span>
+                <select
+                  className="select"
                   aria-label="Effort"
-                  data-many={levels.length > 5 || undefined}
-                  style={{ '--across': Math.ceil(levels.length / 2) } as CSSProperties}
+                  value={effort}
+                  onChange={(e) => choose({ ...pick, effort: e.target.value === standard ? '' : e.target.value })}
                 >
                   {levels.map((e) => (
-                    // biome-ignore lint/a11y/useSemanticElements: the studio's own segmented buttons, not a form's radios
-                    <button
-                      key={e}
-                      type="button"
-                      role="radio"
-                      aria-checked={effort === e}
-                      className={`btn${effort === e ? ' on' : ''}`}
-                      title={e && e === standard ? `${shown(e)}: this model’s default` : undefined}
-                      onClick={() => choose({ ...pick, effort: e === standard ? '' : e })}
-                    >
-                      {e ? shown(e) : 'Default'}
-                    </button>
+                    <option key={e} value={e}>
+                      {e ? `${shown(e)}${e === standard ? ' (default)' : ''}` : 'Default'}
+                    </option>
                   ))}
-                </div>
-              </>
+                  {/* (one kept from before that its model no longer takes: said, never shown as another) */}
+                  {!levels.includes(effort) && <option value={effort}>{shown(effort)} (no longer offered)</option>}
+                </select>
+              </label>
             )}
             {both && (
               <>

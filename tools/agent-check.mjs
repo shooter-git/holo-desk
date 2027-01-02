@@ -1489,7 +1489,7 @@ const SCENARIOS = {
     await runsWith(page, /^Claude Code · Opus · low(?! · Used up)/);
     // another effort: kept for the song, the menu still open for more
     await pick.click();
-    await menu.getByRole('radio', { name: 'High', exact: true }).click();
+    await menu.getByRole('combobox', { name: 'Effort' }).selectOption('high');
     await runsWith(page, /^This song: Claude Code · Opus · high/);
     await until('the effort picked never reached the host', async () => (await choice())?.effort === 'high');
     // another harness

@@ -7803,16 +7803,33 @@ html[data-layout="tablet"] .field-bar :is(.field-stop, .field-send) {
   font-size: 12px;
 }
 
-/* (six or more: in two rows, each filled, their words whole) */
-.runs-seg[data-many] {
-  flex-wrap: wrap;
-  gap: 1px;
-  background: var(--line);
+/* a name, and its dropdown at the line's end */
+.runs-pair {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 6px 9px 8px;
+  color: var(--text-2);
+  font-size: 12px;
+  font-weight: 600;
 }
 
-.runs-seg[data-many] .btn {
-  flex: 1 1 calc(100% / var(--across) - 2px);
-  border-left: 0;
+.runs-pair .select {
+  flex: 0 1 auto;
+  min-width: 132px;
+  font-weight: 450;
+}
+
+.runs-menu.sheet .runs-pair {
+  font-size: 13px;
+}
+
+@media (pointer: coarse) {
+  .runs-pair .select {
+    min-width: 168px;
+    height: 44px;
+  }
 }
 
 .runs-typed {

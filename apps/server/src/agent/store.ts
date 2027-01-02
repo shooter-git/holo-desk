@@ -30,6 +30,8 @@ export interface AgentSettings {
    * with only one of the two runs on that one, whatever this says.
    */
   auths: Partial<Record<HarnessId, Auth>>;
+  /** The Mixing playbook: a mix or master request is checked and worked through by it. Off unless turned on. */
+  playbook: boolean;
 }
 
 export interface DeviceRow {
@@ -400,6 +402,8 @@ export class AgentStore {
     const has = (table: string) =>
       new Set((this.db.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[]).map((c) => c.name));
     if (!has('agent_settings').has('auths')) this.db.exec('ALTER TABLE agent_settings ADD COLUMN auths TEXT');
+    if (!has('agent_settings').has('playbook'))
+      this.db.exec('ALTER TABLE agent_settings ADD COLUMN playbook INTEGER NOT NULL DEFAULT 0');
     const usageColumns = has('agent_usage');
     if (!usageColumns.has('auth')) this.db.exec('ALTER TABLE agent_usage ADD COLUMN auth TEXT');
     if (!usageColumns.has('cost')) this.db.exec('ALTER TABLE agent_usage ADD COLUMN cost REAL');
@@ -447,13 +451,14 @@ export class AgentStore {
 
   settings(): AgentSettings {
     const row = this.db
-      .prepare('SELECT enabled, harness, model, effort, auths FROM agent_settings WHERE id = 1')
+      .prepare('SELECT enabled, harness, model, effort, auths, playbook FROM agent_settings WHERE id = 1')
       .get() as {
       enabled: number;
       harness: string | null;
       model: string;
       effort: string;
       auths: string | null;
+      playbook: number;
     };
     return {
       enabled: row.enabled === 1,
@@ -461,14 +466,24 @@ export class AgentStore {
       model: row.model,
       effort: row.effort,
       auths: parseAuths(row.auths),
+      playbook: row.playbook === 1,
     };
   }
 
   setSettings(patch: Partial<AgentSettings>): AgentSettings {
     const next = { ...this.settings(), ...patch };
     this.db
-      .prepare('UPDATE agent_settings SET enabled = ?, harness = ?, model = ?, effort = ?, auths = ? WHERE id = 1')
-      .run(next.enabled ? 1 : 0, next.harness, next.model, next.effort, JSON.stringify(parseAuths(next.auths)));
+      .prepare(
+        'UPDATE agent_settings SET enabled = ?, harness = ?, model = ?, effort = ?, auths = ?, playbook = ? WHERE id = 1',
+      )
+      .run(
+        next.enabled ? 1 : 0,
+        next.harness,
+        next.model,
+        next.effort,
+        JSON.stringify(parseAuths(next.auths)),
+        next.playbook ? 1 : 0,
+      );
     return this.settings();
   }
 

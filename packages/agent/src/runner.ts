@@ -92,6 +92,8 @@ export interface AgentRun {
   limitMs?: number;
   /** What it's billed to: the harness's plan, unless the server says its API key. */
   auth?: Auth;
+  /** The Mixing playbook is on (Settings › Agent). */
+  playbook?: boolean;
 }
 
 const MAX_PROMPT = 400_000;
@@ -126,6 +128,7 @@ export function parseRun(msg: Record<string, unknown>): AgentRun | string {
     run.limitMs = Math.min(Math.ceil(limit), MAX_LIMIT_MS);
   // (anything but the key is the plan)
   if (msg.auth === 'key') run.auth = 'key';
+  if (msg.playbook === true) run.playbook = true;
   return run;
 }
 
@@ -322,6 +325,7 @@ export function startAgentRunner(o: AgentRunnerOptions): AgentRunner {
         middleC: run.middleC ?? (await middleC()),
         ...(run.session ? { session: run.session } : {}),
         ...(run.limitMs ? { limitMs: run.limitMs } : {}),
+        ...(run.playbook ? { playbook: true } : {}),
         // on its API key: the one kept now (none: the adapter says to add one)
         ...(run.auth === 'key'
           ? { auth: 'key' as const, ...(keyFor(run.harness) ? { key: keyFor(run.harness) } : {}) }

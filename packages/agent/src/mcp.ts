@@ -8,7 +8,8 @@
  * token itself is never in the environment or argv) and HOLO_MIDDLE_C ("C3" or "C4", the studio's
  * note naming). With HOLO_MCP_READY_FILE, it writes that (empty) file when a harness first says
  * `initialize`: how the runner knows a harness that doesn't say so started it (Antigravity). With
- * HOLO_TOOL_BYTES, its tool list is made to fit that many bytes (`listTools`: Antigravity's).
+ * HOLO_TOOL_BYTES, its tool list is made to fit that many bytes (`listTools`: Antigravity's). With
+ * HOLO_PLAYBOOK=1 the tools are the Mixing playbook's (playbook.ts).
  *
  * stdout carries JSON-RPC only: anything else printed goes to stderr. Changes run one at a time, in
  * the order they were called; reading runs alongside. It exits when stdin closes.
@@ -23,7 +24,7 @@ import { dropProviderKeys } from './harness/env.ts';
 import { FINISHED_FILE } from './harness/workspace.ts';
 import { claimStdout, serveStdio, VERSION } from './mcp-protocol.ts';
 import { newMemory, type ToolContext } from './tools/common.ts';
-import { TOOLS } from './tools/index.ts';
+import { toolsFor } from './tools/playbook.ts';
 
 // (the protocol is shared with `holo mcp`: mcp-protocol.ts)
 export {
@@ -95,7 +96,7 @@ async function main(): Promise<void> {
   // (kept before it serves: a harness may end it with a signal)
   flushCompiled();
   await serveStdio({
-    tools: TOOLS,
+    tools: toolsFor(process.env.HOLO_PLAYBOOK === '1'),
     ctx,
     version: VERSION,
     ...(Number.isInteger(toolBytes) && toolBytes > 0 ? { toolBytes } : {}),

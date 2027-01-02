@@ -213,7 +213,8 @@ export type MeasureWhat =
   | 'notes'
   | 'melody'
   | 'tempo'
-  | 'depth';
+  | 'depth'
+  | 'check';
 
 /** POST …/measure: ids and ticks (the tool turns names and positions into these). */
 export interface MeasureBody {
@@ -256,6 +257,79 @@ export interface TakeNoteMeasure {
   db: number;
   peak: number;
   region: string | null;
+}
+
+/** One kind of section against the reference's own like section (the host's mixcheck.ts, CheckLike). */
+export interface CheckLikeMeasure {
+  name: string | null;
+  from: number;
+  to: number;
+  lufs: number;
+  at: number;
+  ref: number;
+  bands: number[];
+  sides: number[];
+  holds: number[];
+  blanket: number;
+}
+
+/** The mix check (the host's mixcheck.ts). */
+export interface CheckMeasure {
+  kind: 'check';
+  whole: boolean;
+  from: number;
+  to: number;
+  loud: { name: string | null; from: number; to: number; lufs: number; shortTerm: number; psr: number };
+  integrated: number;
+  truePeak: number;
+  finish: { lufs: number } | null;
+  sections: { name: string | null; from: number; to: number; lufs: number }[];
+  bands: number[];
+  swing: number[];
+  side: number | null;
+  lowSide: number | null;
+  monoLoss: number | null;
+  phoneLost: number;
+  distortion: { average: number; worst: { tick: number; db: number; phone: number; playing: string[] }[] };
+  lead: { name: string; level: number; low: { tick: number; level: number } | null; tone: number[] } | null;
+  reverb: number | null;
+  shares: {
+    id: string;
+    name: string;
+    bus: boolean;
+    into: string | null;
+    lufs: number | null;
+    bands: number[];
+    lowSwing: number;
+  }[];
+  reference: {
+    name: string;
+    integrated: number;
+    loud: number;
+    shortTerm: number;
+    at: number;
+    bands: number[];
+    swing: number[];
+    side: number | null;
+    phoneLost: number;
+    phoneBands: number[];
+  } | null;
+  like: {
+    loud: CheckLikeMeasure;
+    quiet: CheckLikeMeasure | null;
+    every: (CheckLikeMeasure & { full: boolean })[];
+  } | null;
+  ducks: { name: string; most: number; tick: number; plugins: string[] }[];
+  phase: { name: string; ripple: number; plugins: string[] }[];
+  moves: {
+    id: string;
+    name: string;
+    gain: number;
+    eq: { type: 'low shelf' | 'bell' | 'high shelf'; freq: number; q: number; gain: number }[];
+  }[];
+  after: number | null;
+  sum: number;
+  errors: string[];
 }
 
 export interface TakeMeasure {
@@ -560,7 +634,8 @@ export type MeasureResult =
   | NotesMeasure
   | MelodyMeasure
   | TempoMeasure
-  | DepthMeasure;
+  | DepthMeasure
+  | CheckMeasure;
 
 /** A measurement's answer: its result, or (not done within 40 s) how far it has got and about how many seconds are left. */
 export type MeasureAnswer =

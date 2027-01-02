@@ -459,6 +459,10 @@ export function agentRoutes(
         if (typeof b.enabled !== 'boolean') throw bad('enabled is true or false');
         patch.enabled = b.enabled;
       }
+      if (b.playbook !== undefined) {
+        if (typeof b.playbook !== 'boolean') throw bad('playbook is true or false');
+        patch.playbook = b.playbook;
+      }
       if (b.harness !== undefined) patch.harness = b.harness === null ? null : harnessIdOr400(b.harness);
       for (const key of ['model', 'effort'] as const) {
         const v = b[key];
@@ -493,6 +497,7 @@ export function agentRoutes(
         before.harness !== after.harness ||
         before.model !== after.model ||
         before.effort !== after.effort ||
+        before.playbook !== after.playbook ||
         JSON.stringify(before.auths) !== JSON.stringify(after.auths)
       )
         theJobs.announce(enabledChanged);

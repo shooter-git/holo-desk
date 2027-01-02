@@ -14,8 +14,10 @@
  * an attachment or one of the song's audio files: the notes alone, read as a melody by whoever asked.
  */
 import { existsSync, readdirSync, statSync } from 'node:fs';
+import { availableParallelism } from 'node:os';
 import { join } from 'node:path';
 import { beatsPerBar } from '@holo/agent/edits';
+import { renderWorkersFor } from '@holo/engine/node';
 import { engineCode } from '@holo/music';
 import {
   isNoteEdited,
@@ -45,6 +47,7 @@ export const MEASURE_WHAT = [
   'melody',
   'tempo',
   'depth',
+  'check',
 ] as const;
 export type MeasureWhat = (typeof MEASURE_WHAT)[number];
 
@@ -152,7 +155,9 @@ const inserts = (list: readonly { type: string }[]) =>
       w + (['space', 'reverb', 'roomreverb', 'smoothhall', 'envreverb', 'shimmer'].includes(p.type) ? 0.1 : 0.02),
     0,
   );
-const weight = (t: Track): number => (t.kind === 'audio' ? 0.01 : 0.05) + inserts(t.channel.inserts);
+// (a frozen track plays its render, and an inactive one nothing)
+const weight = (t: Track): number =>
+  t.inactive ? 0 : t.frozen ? 0.01 : (t.kind === 'audio' ? 0.01 : 0.05) + inserts(t.channel.inserts);
 
 /** The whole mix's: every track, and the buses' and the master's plugins. */
 const mixWeight = (song: Project) =>
@@ -581,6 +586,40 @@ export function planMeasure(ctx: PlanContext, song: Project, what: Exclude<Measu
         label: list.length === 1 ? `where ${(list[0] as Track).name} sits` : 'where each track sits',
         estimate,
         input: { kind: 'depth', dataDir, project: song, tracks: list.map((t) => t.id), ...range },
+      };
+    }
+    case 'check': {
+      const ref = referenceOf();
+      const strip = opt(b.track) ? undefined : idOf(b.track, 'track');
+      if (strip && !song.tracks.some((t) => t.id === strip) && !song.buses.some((x) => x.id === strip))
+        throw new Refusal(404, `No track or bus ${strip} in the song`);
+      // the song before its master on the render's threads, then the master twice; and its loudest stretch
+      // (or the bars asked for) three times over, every part apart
+      const whole = from === undefined && to === undefined;
+      const seconds = renderSeconds(song, from, to);
+      const stretch = Math.min(seconds, whole ? 36 : 60);
+      const threads = Math.max(1, renderWorkersFor(availableParallelism()));
+      const estimate = runner.paced(
+        song.id,
+        8 +
+          (whole ? seconds * (mixWeight(song) / threads + 0.1) : 0) +
+          (stretch + 2 * Math.min(stretch, 20)) * mixWeight(song),
+      );
+      if (estimate > MAX_RENDER_S)
+        throw tooLong(estimate, whole ? 'Checking the whole mix' : 'Checking the mix there', words);
+      return {
+        lane: 'render',
+        key: `check:${rev}:${JSON.stringify([from, to, strip, ref?.key])}`,
+        label: whole ? 'the whole mix' : 'the mix there',
+        estimate,
+        input: {
+          kind: 'check',
+          dataDir,
+          project: song,
+          ...range,
+          ...(strip ? { lead: strip } : {}),
+          ...(ref ? { reference: ref.reference } : {}),
+        },
       };
     }
     case 'plugin': {

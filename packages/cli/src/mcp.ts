@@ -26,6 +26,7 @@ import {
   type ClientHello,
   claimStdout,
   describeTool,
+  measureMore,
   newMemory,
   type Resources,
   type ServerOptions,
@@ -674,9 +675,12 @@ export function holoMcp(o: McpOptions): HoloMcp {
   });
   const terminal: OwnTool[] = [songsList, songUse, songOpen, ...(made ? made.tools : [songNew]), stems, presets];
   const choice = o.tools ?? 'all';
-  const tools: Tool[] = [...TOOLS.filter((t) => groupsOf(t.name) !== null).map(forHere), ...terminal].filter(
-    (t) => chosen(t.name, choice) && (!o.readOnly || readsOnly(t)),
-  );
+  const tools: Tool[] = [
+    ...TOOLS.map((t) => (t.name === 'measure' ? measureMore : t))
+      .filter((t) => groupsOf(t.name) !== null)
+      .map(forHere),
+    ...terminal,
+  ].filter((t) => chosen(t.name, choice) && (!o.readOnly || readsOnly(t)));
   const ownByName = new Map<string, OwnTool>(terminal.map((t) => [t.name, t]));
 
   // ---- resources: what a song is, read without a tool call ----

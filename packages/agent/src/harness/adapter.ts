@@ -1591,6 +1591,7 @@ export function serverFor(ctx: Context, job: Job) {
     job: job.id,
     workspace: job.workspace,
     middleC: job.middleC,
+    ...(job.playbook ? { playbook: true } : {}),
     // (beside the workspaces, and as private)
     env: compiledEnv(ctx.root, ctx.env),
   });

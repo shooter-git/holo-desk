@@ -275,7 +275,10 @@ the settings that match the sound it gets to the reference, all of it and half, 
 `meters` (`--seconds 1–30`, while the studio plays), `file` (a recording's path, or the newest
 bounce), `depth` (where each track sits front to back: what its sends add against its dry sound, its top end
 and attacks, and each reverb's decay and pre-delay and each delay's echoes as note values; `--track` for one),
-`guide` (the mixing and mastering guide; a topic as a word: `levels`, `eq`, `dynamics`, `color`,
+`check` (the whole mix, or `--from`/`--to` of it up to a minute: FAULT is wrong in any style, OFF is away from a
+reference given with `--file` or `--against`, NOTE is how it is, the user's choice; `--track` names the lead),
+`parts` (who plays in each section, which parts double each other, what the faders already do),
+`guide` (the mixing and mastering guide; a topic as a word: `playbook`, `levels`, `eq`, `dynamics`, `color`,
 `space`, `width`, `low-end`, `vocals`, `master`, `delivery`, `reference`, `translation`). `--from`/`--to` limit it to some bars. A take whose notes are edited is measured as it plays. Pitch is in cents, loudness in LUFS (EBU R128), peaks
 in dBTP and dBFS, bands in dB. A render estimated past ten minutes is refused with what to do instead.
 

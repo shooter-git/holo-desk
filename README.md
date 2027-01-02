@@ -587,6 +587,7 @@ holo listen --seconds 8
 holo measure mix            # how loud the mix is, its peaks and its balance, measured
 holo measure levels         # an album's songs side by side: which are louder or quieter than the rest
 holo measure guide master   # where engineers start: the mixing and mastering guide, by topic
+holo measure check --wait 600   # the whole mix looked over: what's wrong in any style, and how it is
 ```
 
 Everything the agent in the studio's bar can do on a song, the `holo` command can do too, with the
@@ -660,6 +661,12 @@ not installed); its arrow opens it to its version, its sign-in and updates, ever
 starts again (the week and the five hours, a model family's own week where the vendor keeps one, and for
 Antigravity one set for its own models and one for the others it serves), and what your requests
 through HO[LO] used in the last 30 days, by model and effort.
+
+**The Mixing playbook**, off unless you turn it on in Settings › Agent, is for when you ask for a mix or a
+master. The agent then looks the whole song over before and after (distortion at its worst moment, sounds
+gone hollow, phrases cut short, bounces that don't match what you hear), works from the parts up, and doesn't
+finish while its own changes have left damage. The style stays yours: your words, a reference if you give one,
+or the song as it is. It takes longer and uses more of your plan.
 
 **An API key beside the plan.** Claude Code, Codex and Antigravity can also run on an API key: an
 Anthropic, OpenAI or Gemini key you paste on the harness's line in Settings › Agent (**Add an … API key**).

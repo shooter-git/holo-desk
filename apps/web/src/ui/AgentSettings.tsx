@@ -75,7 +75,7 @@ import {
   toChoose,
 } from './harness-row.ts';
 import { brief, usageView } from './harness-usage.ts';
-import { PageLabel } from './settings-parts.tsx';
+import { Explained, PageLabel } from './settings-parts.tsx';
 import { VoiceSettings } from './VoiceSettings.tsx';
 
 /**
@@ -398,6 +398,8 @@ function Allowed() {
             onKey={usesOf(current, settings.auths)?.auth === 'key'}
           />
         )}
+        <span className="agent-key">Mixing playbook</span>
+        <Playbook on={settings.playbook === true} />
         <span className="agent-key">Asks first</span>
         <span>
           Before installing a pack, sending the song to its creation, or using the screen, the camera or the microphone
@@ -415,6 +417,54 @@ function Allowed() {
         Everything the agent changes in a song can be undone.
       </p>
     </>
+  );
+}
+
+/** Whether the agent works through a mix or a master by the Mixing playbook: off unless turned on. */
+function Playbook({ on }: { on: boolean }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const choose = (playbook: boolean) => {
+    if (busy || playbook === on) return;
+    setError('');
+    setBusy(true);
+    setSettings({ playbook })
+      .catch((err: unknown) => setError(message(err)))
+      .finally(() => setBusy(false));
+  };
+  return (
+    <div className="vstack agent-playbook">
+      <Explained
+        about="the Mixing playbook"
+        hint="When you ask for a mix or a master, the agent checks the whole song for faults before and after (distortion, phasing, phrases cut short, bounces that don’t match what you hear), and works from the parts up. The style stays yours: your words, your reference, the song as it is. Takes longer and uses more of your plan. From the next request on."
+      >
+        <div className="seg">
+          <button
+            type="button"
+            className={`btn${on ? '' : ' on'}`}
+            aria-pressed={!on}
+            disabled={busy}
+            onClick={() => choose(false)}
+          >
+            Off
+          </button>
+          <button
+            type="button"
+            className={`btn${on ? ' on' : ''}`}
+            aria-pressed={on}
+            disabled={busy}
+            onClick={() => choose(true)}
+          >
+            On
+          </button>
+        </div>
+      </Explained>
+      {error && (
+        <span className="agent-error" role="alert">
+          {error}
+        </span>
+      )}
+    </div>
   );
 }
 

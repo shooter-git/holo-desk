@@ -100,6 +100,7 @@ describe('settings, as they change', () => {
         enabled: false,
         harness: null,
         model: '',
+        playbook: false,
         relays: [],
         effort: '',
         harnesses: [expect.objectContaining({ id: 'claude', found: true })],

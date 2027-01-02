@@ -157,11 +157,17 @@ ${noteActions('        ')}
         where each track sits front to back (depth);
         holo measure mix --file REF.wav (or --against TRACK) compares the mix with a reference;
         holo measure plugin --track master --plugin peq --file REF.wav: match EQ, a Parametric EQ's settings toward it
+  holo measure check [--track LEAD] [--file REF.wav|--against TRACK] [--from 9] [--to 17] [--wait 600]
+        the whole mix looked over: what is wrong in any style (distortion at its worst moment, peaks, a bounce
+        unlike what plays), how far it stands from a reference you chose, and how it is (the lead, the ranges
+        parts share, width, reverb), which is yours to choose
+  holo measure parts   who plays in each section, which parts double each other, what the faders already do
   holo measure levels [--album NAME|all] [--wait SECONDS]   an album's songs side by side (an artist's or an
         experience's too; the song's own when left out): each one's loudness as it plays and as its bounces are;
         songs never measured, or changed since, are measured in the background
   holo measure guide [TOPIC]   the mixing and mastering guide: targets and steps (levels, eq, dynamics, color,
-        space, width, low-end, vocals, master, delivery, reference, translation)
+        space, width, low-end, vocals, master, delivery, reference, translation;
+        playbook: a whole mix or master, step by step)
   holo chords [--at 9.3 --symbol Dm7 | --at 9.3 --remove | --set "9=Dm7 9.3=G7 10=Cmaj7"]
                                               the song's chord symbols (the Chords lane's, and the Score's):
                                               listed with nothing, set, removed, or several written at once

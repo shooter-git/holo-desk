@@ -35,7 +35,7 @@ import {
   tokens,
 } from '../limits.ts';
 import { listTools, withToolDetails } from '../tool-list.ts';
-import { TOOLS } from '../tools/index.ts';
+import { toolsFor } from '../tools/playbook.ts';
 import {
   type AdapterOptions,
   type Context,
@@ -716,12 +716,13 @@ export function antigravitySpec(o: { startupMs?: number } = {}): Spec {
     prepare(ctx, job) {
       // its tools listed to fit what it keeps of a list (HO[LO]'s server is told the same limit), and what
       // that cut short said in full after the instructions
-      const { details } = listTools(TOOLS, job.middleC, ANTIGRAVITY_TOOL_BYTES);
+      const tools = toolsFor(job.playbook === true);
+      const { details } = listTools(tools, job.middleC, ANTIGRAVITY_TOOL_BYTES);
       const files = antigravityFiles(
         job.workspace,
         serverFor(ctx, job),
         withToolDetails(job.instructions, details),
-        TOOLS.map((t) => t.name),
+        tools.map((t) => t.name),
       );
       // on a key, no sign-in is in its home (one a run on the plan left is taken out), nor the keyring's
       // bus in its environment (`keyDrop`): the key is all it has to run on, whatever settings precedence

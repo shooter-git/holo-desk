@@ -80,6 +80,7 @@ import { balanceDiff, rangeDiffs } from './analysis/reference.ts';
 import { findResonances, type Resonance } from './analysis/resonance.ts';
 import { measureStereo, type StereoReport } from './analysis/stereo.ts';
 import { readTempoKey } from './analysis/tempo-key.ts';
+import { type CheckResult, mixCheck } from './mixcheck.ts';
 import {
   type EditClick,
   findNotes,
@@ -96,6 +97,15 @@ import { takeSpan } from './span.ts';
 // ---- what the child is asked, and what it answers ----
 
 export type ChildInput =
+  | {
+      kind: 'check';
+      dataDir: string;
+      project: Project;
+      from?: number;
+      to?: number;
+      lead?: string;
+      reference?: Reference;
+    }
   | {
       kind: 'take';
       dataDir: string;
@@ -471,7 +481,8 @@ export type MeasureResult =
   | TempoResult
   | VoiceResult
   | DepthResult
-  | LevelsResult;
+  | LevelsResult
+  | CheckResult;
 
 // ---- helpers ----
 
@@ -1688,6 +1699,37 @@ async function voice(input: Extract<ChildInput, { kind: 'voice' }>, progress: Pr
   };
 }
 
+/** The mix check (mixcheck.ts): the song as it is, or some bars of it, against its reference. */
+async function check(input: Extract<ChildInput, { kind: 'check' }>, progress: Progress): Promise<CheckResult> {
+  const source = measureSource(input.dataDir, input.project.id);
+  const u = await unplayable(input.project, source);
+  const project = structuredClone(withoutUnplayable(input.project, u));
+  const ref = input.reference;
+  const t = ref?.kind === 'track' ? input.project.tracks.find((x) => x.id === ref.track) : undefined;
+  return mixCheck(
+    {
+      project,
+      ...(input.from !== undefined ? { from: input.from } : {}),
+      ...(input.to !== undefined ? { to: input.to } : {}),
+      ...(input.lead ? { lead: input.lead } : {}),
+      ...(t ? { without: t.id } : {}),
+    },
+    source,
+    (p, from, to) =>
+      sections(p, from, to, tickToSeconds(p.tempo, to) - tickToSeconds(p.tempo, from)).flatMap((s) =>
+        s.tick === null || s.end === null ? [] : [{ name: s.name, from: s.tick, to: s.end }],
+      ),
+    ref
+      ? {
+          key: ref.kind === 'file' ? ref.path : `${input.project.id}:${ref.track}:${JSON.stringify(t?.regions)}`,
+          load: () => referenceAudio(ref, input.dataDir, input.project, source, () => {}, 0),
+        }
+      : null,
+    projectEnd(input.project),
+    progress,
+  );
+}
+
 /** Run one measurement. */
 export async function runTask(input: ChildInput, progress: Progress): Promise<MeasureResult> {
   switch (input.kind) {
@@ -1715,5 +1757,7 @@ export async function runTask(input: ChildInput, progress: Progress): Promise<Me
       return depth(input, progress);
     case 'levels':
       return levels(input, progress);
+    case 'check':
+      return check(input, progress);
   }
 }

@@ -129,6 +129,8 @@ export interface Job {
   base: string;
   /** How the studio names middle C. */
   middleC: 'C3' | 'C4';
+  /** The Mixing playbook is on: its tools are `toolsFor(true)`. */
+  playbook?: boolean;
   /**
    * The longest the server lets the job take (ms), its ceiling: the turn is stopped a minute past it,
    * if the server hasn't stopped it first. Without it, the adapter's own limit.

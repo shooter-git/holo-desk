@@ -113,6 +113,8 @@ export interface AgentSettings {
   usage?: { days: number; rows: UsageSum[]; keys?: { since: number; rows: KeySpend[] } };
   /** Each harness's own plan or API key ("Uses"), where one was chosen. */
   auths?: Partial<Record<HarnessId, Auth>>;
+  /** The Mixing playbook is on (absent: a host from before it). */
+  playbook?: boolean;
   /** Provider keys set in the host runner's own environment, by name: not used. */
   envKeys?: string[];
   /** Sign-ins, updates and installs under way, as the host has them (shown again after a reload, or on another device). */

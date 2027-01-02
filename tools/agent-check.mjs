@@ -1538,12 +1538,29 @@ const SCENARIOS = {
     const turns = async () => (await api(`/api/agent/threads/${id}`, { token })).thread?.turns ?? [];
     const rows = (page) => page.locator('.talk-page .talk-queued');
     const page = await open(ctx, id);
-    await ask(page, 'standin: wait 2500; track_add {"name": "Bass"}; finish Added a bass');
+    await ask(page, 'standin: wait 6000; track_add {"name": "Bass"}; finish Added a bass');
     await page.locator('.talk-page .status').first().waitFor();
     await ask(page, 'standin: track_add {"name": "Strings"}; finish Added strings');
     await ask(page, 'standin: track_add {"name": "Pad"}; finish Added a pad');
     await rows(page).nth(1).waitFor();
     if ((await rows(page).count()) !== 2) throw new Error('the two requests sent meanwhile aren’t listed as waiting');
+    // the second moved up from its menu, then down again: the order the host has each time
+    const order = async () => (await api(`/api/agent/threads/${id}`, { token })).queue.map((q) => q.text.slice(-5));
+    for (const [n, item, want] of [
+      [1, 'Move up', 'a pad,rings'],
+      [0, 'Move down', 'rings,a pad'],
+    ]) {
+      await rows(page).nth(n).locator('button[aria-haspopup="menu"]').click();
+      await page.getByRole('menuitem', { name: item }).click();
+      await until(`${item} never changed the order`, async () => (await order()).join() === want);
+      // (and the page shows it)
+      const shown = async () => (await rows(page).locator('.you').allTextContents()).map((t) => t.slice(-5)).join();
+      await until(`${item} never showed`, async () => (await shown()) === want);
+    }
+    // a menu left open goes as its request starts
+    await rows(page).first().locator('button[aria-haspopup="menu"]').click();
+    await page.locator('.menu').waitFor();
+    await page.locator('.menu').waitFor({ state: 'detached', timeout: 20_000 });
     // each starts by itself when the one before it is done, in the order sent
     await page.locator('.talk-page .talk.newest .reply', { hasText: 'Added a pad' }).waitFor({ timeout: 30_000 });
     for (const name of ['Bass', 'Strings', 'Pad']) await track(page, name).waitFor();

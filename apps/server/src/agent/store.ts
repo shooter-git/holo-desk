@@ -845,7 +845,7 @@ export class AgentStore {
 
   // ---- the queue: requests sent while another worked on their song ----
 
-  /** A song's queued requests, in the order they were sent (as they were kept: the host's clock may step). */
+  /** A song's queued requests, in the order they'll start: as they were kept (the host's clock may step), or moved since. */
   queue(project: string): QueuedRow[] {
     return this.db
       .prepare('SELECT * FROM agent_queue WHERE project = ? ORDER BY rowid')
@@ -868,6 +868,26 @@ export class AgentStore {
 
   setQueuedText(id: string, text: string): void {
     this.db.prepare('UPDATE agent_queue SET text = ? WHERE id = ?').run(text, id);
+  }
+
+  /** Two queued requests change places: the queue's order is its rows', so each takes the other's. */
+  swapQueued(a: string, b: string): void {
+    const at = (id: string) =>
+      (this.db.prepare('SELECT rowid AS n FROM agent_queue WHERE id = ?').get(id) as { n: number } | undefined)?.n;
+    const [x, y] = [at(a), at(b)];
+    if (x === undefined || y === undefined) return;
+    const put = this.db.prepare('UPDATE agent_queue SET rowid = ? WHERE id = ?');
+    this.db.exec('BEGIN');
+    try {
+      // (no two rows may have one place, even for a moment: the first steps aside)
+      put.run(-x, a);
+      put.run(x, b);
+      put.run(y, a);
+      this.db.exec('COMMIT');
+    } catch (err) {
+      this.db.exec('ROLLBACK');
+      throw err;
+    }
   }
 
   removeQueued(id: string): void {

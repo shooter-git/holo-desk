@@ -15,8 +15,8 @@
 //   - a desktop's dock, in a window wide enough for the studio to give it the room, is over the studio
 //     (or the studio hasn't taken the room back once it's closed);
 //   - a request's working line, its time and Stop don't fit beside each other;
-//   - the requests that wait on the song behind the one that works aren't listed whole, each with a
-//     way out, this device's own with Reword, and a held queue's first with Send;
+//   - the requests that wait on the song behind the one that works aren't listed whole, each with its
+//     menu (Move up, Move down, Edit, Copy, Delete), and a held queue's first with Send;
 //   - a reply out of usage doesn't offer to carry on when its limit starts again, or one that waits
 //     for that doesn't say when it carries on, with a way to call it off;
 //   - the page's line (what the song's conversation runs with, and what's left of its usage) or the
@@ -2021,8 +2021,26 @@ function waitOffered() {
 }
 
 /**
+ * The first waiting request's menu, which this device sent: whole on the screen, Move up off (it's first),
+ * then Move down, Edit, Copy and Delete.
+ */
+function queueMenuFits() {
+  const menu = document.querySelector('.menu');
+  if (!menu) return ['a waiting request’s menu isn’t open'];
+  const out = [];
+  const r = menu.getBoundingClientRect();
+  if (r.left < 0 || r.top < 0 || r.right > innerWidth || r.bottom > innerHeight)
+    out.push('the menu is partly off the screen');
+  const items = [...menu.querySelectorAll('.item')].map((b) => `${b.textContent.trim()}${b.disabled ? ' (off)' : ''}`);
+  // (Copy needs a page that may write to the clipboard)
+  const want = ['Move up (off)', 'Move down', 'Edit', ...(navigator.clipboard ? ['Copy'] : []), 'Delete'];
+  if (items.join(', ') !== want.join(', ')) out.push(`the menu has ${items.join(', ')}`);
+  return out;
+}
+
+/**
  * The requests that wait on the song, under its conversation: a row each, whole and inside the page,
- * each with a way out; this device's own can be reworded; a held queue's first has Send, and no other.
+ * each with its menu; a held queue's first has Send, and no other.
  */
 function queueFits() {
   const out = [];
@@ -2043,9 +2061,7 @@ function queueFits() {
     const buttons = [...row.querySelectorAll('button')].map(
       (b) => b.getAttribute('aria-label') ?? b.textContent.trim(),
     );
-    if (!buttons.includes('Take it out')) out.push(`${what} can’t be taken out`);
-    if (buttons.includes('Reword it') !== (i === 0))
-      out.push(`${what}: Reword shows for ${i === 0 ? 'no one' : 'another device’s'}`);
+    if (!buttons.some((b) => b.startsWith('More for '))) out.push(`${what} has no menu`);
     if (buttons.includes('Send') !== (held && i === 0))
       out.push(`${what}: Send ${buttons.includes('Send') ? 'shows' : 'is missing'}`);
   });
@@ -2096,6 +2112,7 @@ const CHECKS = {
   waitOffered,
   chooserFromLine,
   runsMenuFits,
+  queueMenuFits,
   chooserFits,
   scanOver,
   scanOffered,
@@ -3036,6 +3053,22 @@ function agentViews(page, layout, finger, running) {
           open,
           shut,
           [...checks, 'workingFits', 'threadRoom', 'queueFits', ...(layout === 'phone-landscape' ? [] : ['runsFit'])],
+        ],
+        [
+          `${where}: a waiting request’s menu`,
+          async () => {
+            await open();
+            const more = page.locator('.talk-queued button[aria-haspopup="menu"]').first();
+            await more.scrollIntoViewIfNeeded();
+            await press(more);
+            await page.locator('.menu').waitFor();
+          },
+          async () => {
+            await page.keyboard.press('Escape');
+            await page.locator('.menu').waitFor({ state: 'detached' });
+            await shut();
+          },
+          ['queueMenuFits'],
         ],
       ]
     : [

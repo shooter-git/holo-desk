@@ -1951,17 +1951,18 @@ export function takeLostRequests(project: string): Sending[] | null {
 
 /**
  * A request that waits on a song: sent now (`send`: a held queue's first), reworded (by the device that
- * sent it), or taken out. The song's conversation is read again after, as the host has it.
+ * sent it), moved a place sooner (-1) or later (1), or taken out. The song's conversation is read again after, as the host has it.
  */
 export async function queued(
   project: string,
   id: string,
-  what: { send: true } | { text: string } | { remove: true },
+  what: { send: true } | { text: string } | { move: -1 | 1 } | { remove: true },
 ): Promise<void> {
   const path = `/api/agent/queue/${encodeURIComponent(id)}`;
   try {
     if ('send' in what) await call('POST', `${path}/send`);
     else if ('text' in what) await call('PUT', path, { text: what.text });
+    else if ('move' in what) await call('POST', `${path}/move`, { by: what.move });
     else await call('DELETE', path);
   } finally {
     await loadThread(project, barShows(project));

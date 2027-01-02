@@ -1309,6 +1309,20 @@ export class Jobs implements AgentHooks {
     this.toldThread(q.project);
   }
 
+  /**
+   * A queued request, a place sooner or later among those that wait (any allowed device may: the queue is
+   * the song's). At the end it's moved toward, it stays. One just starting isn't among them any more.
+   */
+  moveQueued(id: string, by: -1 | 1): void {
+    const q = this.o.agentStore.queued(id);
+    if (!q || this.queueStarting.has(id)) throw new Refusal(404, 'No such request waiting');
+    const waiting = this.queueView(q.project);
+    const other = waiting[waiting.findIndex((x) => x.id === id) + by];
+    if (!other) return;
+    this.o.agentStore.swapQueued(id, other.id);
+    this.toldThread(q.project);
+  }
+
   /** A queued request, taken out (any allowed device may). */
   removeQueued(id: string): void {
     const q = this.o.agentStore.queued(id);

@@ -720,8 +720,8 @@ song called Rain with…" opens the new song in your studio, where the rest of t
 
 You can send the next request while one is still working: it waits its turn under the conversation
 (up to five a song), and starts by itself when the one before it is done. After a request that failed
-or that you stopped, what waits is held until you press Send on the first. You can reword a
-waiting request of yours, and any allowed device can take one out. A scan's Read, Check and Fix never
+or that you stopped, what waits is held until you press Send on the first. The ⋯ beside a
+waiting request moves it up or down, edits it (one of yours), copies it or deletes it. A scan's Read, Check and Fix never
 wait in line.
 
 A request runs as long as the agent keeps working, up to 2 hours (3 for reading a scan); it ends if it

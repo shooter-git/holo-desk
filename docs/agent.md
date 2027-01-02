@@ -247,6 +247,7 @@ Turning the agent off cancels every job, so the job-scoped routes answer 403.
 | `GET /api/agent/threads/:project` | | `{thread, job, choice, runsWith, queue, held, now}`. `thread` is `{id, harness, turns:[{job, request, reply, label, state, at, permission?, brief?, briefWarnings?, view?, go?, error?, harness?, model?, effort?, stop?, continues?, wait?}]}`, or null. `queue` is the requests that wait on the song, in order (`[{id, text, device, at}]`), `held` whether they wait for Send, and `asks` whether that's behind a reply's question (below, "The queue"). `choice` is the song's own `{harness, model, effort}`, or null while it follows Settings › Agent; `runsWith`, what its next request runs with either way: its `harness` is the one named (the song's, or Settings'), even when no runner has it now, or the one the host picks when none is named (null: there's none to pick). `job` is the song's job that's running or waiting for a click (a `JobView`), or null: after a reload, its button comes back. `now` is the host's time (ms). |
 | `GET /api/agent/away/:project` | `?from=` (a revision) | `{away}`: what this device's studio, back on the song at revision `from`, picks up of the changes its job saved on the server while it was away (below): `{job, label, running, base, head, batches:[{batch}], song}`, the batches after `from` by id, `head` the revision they bring the song to and `song` the song then, read together (no save comes between them), `label` the job's once it has finished (its last batch's before). From a revision before the run (a save of the studio's got there, its answer lost), the whole run, `base` its first revision; otherwise `base` is `from`. `away` is null when there's nothing to pick up from `from`: no such run of the song's latest job of this device's, `from` past its first revision but not one of its own, or the song saved since by someone else. 400 for a `from` that isn't a revision. |
 | `PUT /api/agent/queue/:id` | `{text}` | `{ok}`. A waiting request's words, changed: only by the device that sent it (403). 404 for none such (or one just starting); 400 for an id or words that aren't. |
+| `POST /api/agent/queue/:id/move` | `{by}` | `{ok}`. A waiting request, a place sooner (`by` -1) or later (1): any allowed device may. At the end it's moved toward, it stays. 404 for none such (or one just starting); 400 for another `by`. |
 | `DELETE /api/agent/queue/:id` | | `{ok}`. A waiting request, taken out: any allowed device may. 404 for none such. |
 | `POST /api/agent/queue/:id/send` | | `{job}`: **Send**. A held queue's first request starts now. It passes over a reply that waits for an OK. 409 `not-first` for any other, `busy` while a request works on the song, and refused as a request is (`no-runner`, `no-harness`, `not-sealed`, `signed-out`, `choose`): it then stays first. |
 | `PUT /api/agent/threads/:project/choice` | `{harness, model?, effort?, auth?}`, or `{harness: null}` | The song's conversation as `GET` answers it. What the song's requests run with from here on: its own choice (below, "A song's own choice"), or with `harness: null` what Settings › Agent says again. 404 for no such song; 400 for a harness, model or effort that isn't one; 409 `busy` while a job runs on the song, and for a choice a request couldn't run with now, refused as that request would be (`no-runner`, `no-harness`, `signed-out`, `not-sealed`, `choose`, `no-key`, `old-runner`), so a song is never set to what can't run. `auth`: its plan or its API key (none: as Settings › Agent has it for the harness); `GET` says it in `choice`, and `runsWith.auth: 'key'` when a request would run on the key. The studios with the song open hear `agent-thread`. |
@@ -1425,7 +1426,7 @@ with `queue`, which the studio's field always sends: the host decides). Only a q
 request doesn't steer the one that works, and that one isn't told of it.
 
 - **Kept** in `agent_queue(id, project, device, text, context, attachments, at)`: its words, the device
-  that sent it, what its studio showed and the files that went with it, in the order sent. Five a song
+  that sent it, what its studio showed and the files that went with it, in the order sent, until one is moved. Five a song
   at most (`QUEUE_MOST`). A restart of HO[LO] keeps it. A scan's preset never waits (it's for the scan
   open now): it's refused as before while the song is busy.
 - **Its turn.** When the request before it is done, the first that waits starts by itself
@@ -1444,10 +1445,10 @@ request doesn't steer the one that works, and that one isn't told of it.
 - **Nothing goes ahead of what waits.** A request that doesn't queue (a scan's task, a studio from
   before the queue) is refused while others wait on the song (409 `queue-waits`). One being started
   doesn't begin once the agent is turned off or its device let go meanwhile.
-- **Reworded** by the device that sent it, **taken out** by any allowed device. It goes with its
+- **Reworded** by the device that sent it, **moved** a place at a time or **taken out** by any allowed device. It goes with its
   conversation started over, with the agent turned off, and with its device let go.
 - **On the page** (`Queue` in apps/web/src/ui/AgentQueue.tsx), under the conversation: "Then", a row
-  each with its words, Reword (this device's own) and Take it out; held, "Waiting: Send lets them go
+  each with its words and a ⋯ menu: Move up, Move down, Edit (this device's own), Copy and Delete; held, "Waiting: Send lets them go
   on", and Send on the first; behind a reply's question, "Waiting for your answer above: or Send, to
   go on without it". A request the field sends while one works shows there, not as an exchange; one
   that can't join (five wait already) is said under the field, with what was typed and attached back

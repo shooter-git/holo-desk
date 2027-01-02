@@ -1909,6 +1909,13 @@ function runsFit() {
     // (a phone of an ordinary width, a tablet and a desktop have room for the sample's whole name)
     if (innerWidth >= 375 && model && model.scrollWidth > model.clientWidth + 1)
       out.push('the picker’s model is cut short');
+    // it has all the room between the buttons beside it, and says what's left there where that fits
+    const beside = [line.previousElementSibling, line.nextElementSibling].map((el) => el?.getBoundingClientRect());
+    if (!beside[0] || !beside[1] || r.left - beside[0].right > 8 || beside[1].left - r.right > 8)
+      out.push('the picker leaves room beside it empty');
+    const left = line.querySelector('.runs-usage');
+    if (innerWidth >= 390 && r.width >= 220 && left && !left.getBoundingClientRect().width)
+      out.push('the picker has room for what’s left, and doesn’t say it');
     const rest = line.querySelector('.runs-rest');
     if (!model || (model.scrollWidth > model.clientWidth + 1 && model.clientWidth < 40))
       out.push('the picker’s model has no room');

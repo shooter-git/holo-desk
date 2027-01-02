@@ -7477,20 +7477,21 @@ html[data-layout="desktop"] .field-bar :is(.field-stop, .field-send) {
 
 /* the picker (ui/AgentRuns.tsx): what the conversation runs with, its border what's left of the
    account's usage. The border is never the only sign: its title and its menu say how much */
+/* (it has all the room between the buttons beside it) */
 .runs-pick {
   display: inline-flex;
-  flex: 0 1 auto;
+  flex: 1 1 0;
   align-items: center;
   gap: 5px;
   min-width: 0;
   height: 36px;
   margin-left: 2px;
-  padding: 0 8px 0 10px;
+  padding: 0 6px 0 9px;
   border: 1px solid var(--line-3);
   border-radius: 9px;
   background: none;
   color: var(--text-2);
-  font-size: 13.5px;
+  font-size: 12.5px;
   white-space: nowrap;
   cursor: pointer;
 }
@@ -7499,7 +7500,6 @@ html[data-layout="desktop"] .runs-pick {
   height: 28px;
   padding: 0 6px 0 8px;
   border-radius: 8px;
-  font-size: 12.5px;
 }
 
 .runs-pick[data-tone="half"] {
@@ -7551,6 +7551,37 @@ html[data-layout="desktop"] .runs-pick {
   opacity: 0.55;
 }
 
+/* what's left, at the far end, where it fits (data-says) */
+.runs-usage {
+  flex: none;
+  padding-left: 5px;
+  color: var(--text-3);
+  font-variant-numeric: tabular-nums;
+}
+
+/* (a key's spending, which is a share of nothing, has no colour) */
+.runs-usage[data-left="full"] {
+  color: #63d196;
+}
+
+.runs-usage[data-left="good"] {
+  color: #6db9f2;
+}
+
+.runs-usage[data-left="half"] {
+  color: #dfb956;
+}
+
+.runs-usage[data-left="low"] {
+  color: #f5868b;
+}
+
+.runs-pick:not([data-says~="usage"], [data-says~="usage-short"]) .runs-usage,
+.runs-pick:not([data-says~="usage"]) .runs-usage .long,
+.runs-pick:not([data-says~="usage-short"]) .runs-usage .short {
+  display: none;
+}
+
 .runs-model {
   min-width: 0;
   overflow: hidden;
@@ -7559,6 +7590,7 @@ html[data-layout="desktop"] .runs-pick {
 
 .runs-rest {
   flex: none;
+  margin-right: auto;
   margin-left: -5px;
   white-space: pre;
 }
@@ -7567,7 +7599,6 @@ html[data-layout="desktop"] .runs-pick {
 html[data-layout="tablet"] .runs-pick {
   gap: 4px;
   padding: 0 4px 0 7px;
-  font-size: 12.5px;
 }
 
 html[data-layout="tablet"] .field-bar {

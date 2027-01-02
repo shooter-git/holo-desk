@@ -718,6 +718,27 @@ describe('the picker in the field', () => {
     expect(pickOf(used(0.8)).title).toBe('Claude Code · Opus · high · 20% left');
   });
 
+  it('says what’s left beside them, and its figure alone for less room', () => {
+    expect(pickOf(used(0.37)).usage).toEqual({ text: '63% left', short: '63%', level: 'good' });
+    // (one read a while ago: the title says when)
+    const old = claude({ limits: { at: NOW - 3 * H, groups: [{ windows: [week(0.37)] }] } });
+    expect(pickOf(old).usage).toEqual({ text: '63% left', short: '63%', level: 'good' });
+    expect(pickOf(old).title).toMatch(/63% left, read /);
+    // its figure coloured by how much: green, blue, yellow, red
+    expect([0.05, 0.2, 0.21, 0.5, 0.51, 0.79, 0.8].map((u) => pickOf(used(u)).usage?.level)).toEqual([
+      'full',
+      'full',
+      'good',
+      'good',
+      'half',
+      'half',
+      'low',
+    ]);
+    // used up is said in words of its own; and one that doesn't say has nothing
+    expect(pickOf(used(1)).usage).toBeNull();
+    expect(pickOf(claude({ limits: undefined })).usage).toBeNull();
+  });
+
   it('goes by the tightest limit', () => {
     const both = claude({ limits: { at: NOW - 60_000, groups: [{ windows: [week(0.1), five(0.7)] }] } });
     expect(pickOf(both).tone).toBe('half');

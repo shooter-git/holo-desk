@@ -1530,10 +1530,14 @@ with… under a failed reply, on a phone on its side from the line under the pag
 **The picker** (`RunsPicker` and `RunsMenu` in apps/web/src/ui/AgentRuns.tsx; its words in `runsPick`,
 ui/agent-chooser.ts) is the quick way, in the page's field: a button with the mark of the company behind the model
 (`CompanyMark.tsx`), the model and the effort ("Opus ·
-Medium", with "· API" on a key), and the menu it opens over the field (a sheet from the foot of a phone held
+Medium", with "· API" on a key), then what's left, and the menu it opens over the field (a sheet from the foot of a phone held
 upright, in the keyboard's place).
 
-- **Its border says what's left** of the tightest limit the model counts against: plain at half or more,
+- **It has all the room** between the buttons beside it. What's left is at its far end as it fits, measured as its
+  words or width change: "63% left", or "63%", or not at all, before the model's name is cut. Its colour says how
+  much: green from 80%, blue from half, yellow under half, red at a fifth or less. On an API key it's what the key
+  has spent this month, with no colour.
+- **Its border says what's left** too, of the tightest limit the model counts against: plain at half or more,
   yellow under half, red at a fifth or less. An API key has no such share and a harness that doesn't report
   one says nothing, so both stay plain. What stops it is red and said in words beside the model ("Used up",
   "Out of credit", "Key refused", "Not on the host now"). The colour is never the only sign: the button's

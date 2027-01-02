@@ -749,9 +749,9 @@ songs keep following Settings › Agent.
 
 **The model and effort** the open song's conversation runs with are on a button in the field ("Opus ·
 Medium"). Press it to pick another model, effort or harness, to pay with a harness's plan or your API key,
-or to go back to "As in Settings". Its border says how much of that account's usage is left: plain at half
-or more, yellow under half, red at a fifth or less; its menu says the percentage, or on an API key what
-you've spent this month. (On a phone on its side it's a line at the top of the page.)
+or to go back to "As in Settings". Beside them, where there's room, is how much of that account's usage is
+left: green from 80%, blue from half, yellow under half, red at a fifth or less (the last two on the button's
+border too). On an API key it's what you've spent this month. (On a phone on its side it's a line at the top of the page.)
 
 **On a desktop**
 

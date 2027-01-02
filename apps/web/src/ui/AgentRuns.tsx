@@ -1,6 +1,6 @@
 /**
  * In the page's field: the picker, a button with the mark of the company behind the model, its name and the effort the
- * song's conversation runs with, its border what's left of the account's usage (plain from half up, then yellow, then red from a
+ * song's conversation runs with, and what's left of the account's usage where it fits, which its border says too (plain from half up, then yellow, then red from a
  * fifth down; an API key has no such share, so it says API and stays plain), and the menu it opens: the
  * harness's models, its efforts, its plan or its API key, the other harnesses that are ready, and "As in
  * Settings". What's picked is the song's own from then on, at once. The words and the rules are the
@@ -28,6 +28,37 @@ import { takesKey } from './harness-keys.ts';
 import { choices, effortsFor, runsWith, shown } from './harness-row.ts';
 import { swallowClick } from './menu.tsx';
 
+/**
+ * What's left, as the picker says it beside its model and effort: in full, or its figure alone, or not (its
+ * border says it still): the first of these that leaves the model's name whole.
+ */
+const SAYS = ['usage', 'usage-short', ''];
+
+/** Say as much as the picker has room for: measured as its words or its width change (data-says, styles/app.css). */
+function useSaysWhatFits(ref: RefObject<HTMLButtonElement | null>, words: string): void {
+  // biome-ignore lint/correctness/useExhaustiveDependencies: measured afresh as the words change, read from the page
+  useLayoutEffect(() => {
+    const el = ref.current;
+    const model = el?.querySelector<HTMLElement>('.runs-model');
+    if (!el || !model) return;
+    const fit = () => {
+      for (const says of SAYS) {
+        el.dataset.says = says;
+        if (model.scrollWidth <= model.clientWidth && el.scrollWidth <= el.clientWidth) return;
+      }
+    };
+    fit();
+    // (its width is the row's to give, never its words': what it says can't change it)
+    const watch = new ResizeObserver(fit);
+    watch.observe(el);
+    document.fonts?.addEventListener('loadingdone', fit);
+    return () => {
+      watch.disconnect();
+      document.fonts?.removeEventListener('loadingdone', fit);
+    };
+  }, [words]);
+}
+
 /** The picker. Nothing until the host has said what it runs with; not while a request works, when nothing of it can change. */
 export function RunsPicker({
   project,
@@ -45,8 +76,10 @@ export function RunsPicker({
   const a = useAgent((s) => s);
   useHarnessesKnown();
   const runs = runsNow(a, project);
-  if (!runs) return null;
-  const p = runsPick(runs, { now: serverNow() }, conversation(a, project).at(-1) ?? null, a.settings?.usage?.keys);
+  const p =
+    runs && runsPick(runs, { now: serverNow() }, conversation(a, project).at(-1) ?? null, a.settings?.usage?.keys);
+  useSaysWhatFits(ref, p ? [p.label, p.usage?.text, p.stop].join('|') : '');
+  if (!runs || !p) return null;
   return (
     <button
       ref={ref}
@@ -61,9 +94,15 @@ export function RunsPicker({
       onClick={onPress}
     >
       <CompanyMark company={companyOf(runs.id, `${runs.model} ${p.short}`)} />
-      {/* (short of room, the model's name gives way: its effort, and API, stay whole) */}
+      {/* (short of room even so, the model's name gives way: its effort, and API, stay whole) */}
       <span className="runs-model">{p.short}</span>
       <span className="runs-rest">{p.label.slice(p.short.length)}</span>
+      {p.usage && (
+        <span className="runs-usage" data-left={p.usage.level ?? undefined}>
+          <span className="long">{p.usage.text}</span>
+          <span className="short">{p.usage.short}</span>
+        </span>
+      )}
       {p.stop && <span className="runs-stop">{p.stop}</span>}
       <ChevronDown aria-hidden="true" />
     </button>

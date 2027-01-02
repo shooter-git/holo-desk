@@ -7625,10 +7625,10 @@ html[data-layout="tablet"] .field-bar :is(.field-stop, .field-send) {
   bottom: calc(100% + 2px);
   left: 12px;
   z-index: 2;
+  display: flex;
+  flex-direction: column;
   max-height: calc(var(--shown-height, 100dvh) - var(--studio-top, 0px) - 220px);
   padding: 5px;
-  overflow-y: auto;
-  overscroll-behavior: contain;
   border: 1px solid var(--line-2);
   border-radius: 10px;
   background: rgb(32 36 43);
@@ -7645,12 +7645,24 @@ html[data-layout="tablet"] .field-bar :is(.field-stop, .field-send) {
   pointer-events: auto;
 }
 
+/* its head stays where it is; what's under it scrolls */
+.runs-head {
+  flex: none;
+}
+
+.runs-body {
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+/* (however much it holds, there's always page over it to press) */
 .runs-menu.sheet {
   right: 0;
   bottom: 0;
   left: 0;
-  max-height: 88%;
-  padding: 10px 8px calc(14px + var(--safe-bottom));
+  max-height: calc(100% - 120px - env(safe-area-inset-top, 0px));
+  padding: 20px 8px calc(8px + var(--safe-bottom));
   border-width: 1px 0 0;
   border-radius: 16px 16px 0 0;
   font-size: 15px;
@@ -7678,6 +7690,36 @@ html[data-layout="tablet"] .field-bar :is(.field-stop, .field-send) {
 
 .runs-menu.sheet :is(.runs-head, .runs-title) {
   font-size: 13px;
+}
+
+.runs-menu.sheet .runs-head {
+  align-items: center;
+  padding-right: 2px;
+}
+
+.runs-menu.sheet .runs-head > span:first-child {
+  margin-right: auto;
+  color: var(--text);
+  font-size: 15px;
+}
+
+.runs-menu .btn.runs-done {
+  flex: none;
+  min-width: 60px;
+  min-height: 44px;
+  color: var(--accent);
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.runs-menu[data-swipe] {
+  animation: none;
+  transform: translateY(var(--swipe-y, 0px));
+}
+
+.runs-menu[data-swipe="back"],
+.runs-menu[data-swipe="away"] {
+  transition: transform 0.18s ease-out;
 }
 
 /* (a harness with many models: they scroll, what's under them stays in sight) */
@@ -7759,6 +7801,18 @@ html[data-layout="tablet"] .field-bar :is(.field-stop, .field-send) {
   min-width: 0;
   padding: 0 3px;
   font-size: 12px;
+}
+
+/* (six or more: in two rows, each filled, their words whole) */
+.runs-seg[data-many] {
+  flex-wrap: wrap;
+  gap: 1px;
+  background: var(--line);
+}
+
+.runs-seg[data-many] .btn {
+  flex: 1 1 calc(100% / var(--across) - 2px);
+  border-left: 0;
 }
 
 .runs-typed {

@@ -2021,6 +2021,21 @@ function runsMenuFits() {
     if (el.scrollWidth > el.clientWidth + 1) out.push(`${what} is cut off`);
     if (finger && r.height < 36) out.push(`${what} is ${Math.round(r.height)}px tall`);
   }
+  // a phone's sheet: Done in reach, and enough of the page over it to press
+  if (menu.classList.contains('sheet')) {
+    const done = [...menu.querySelectorAll('button')].find((b) => b.textContent.trim() === 'Done');
+    const d = done?.getBoundingClientRect();
+    if (!d || d.height < 44 || document.elementFromPoint(d.left + d.width / 2, d.top + d.height / 2) !== done)
+      out.push('the picker’s sheet has no Done in reach');
+    if (box.top < 100) out.push(`the picker’s sheet leaves ${Math.round(box.top)} px over it to press`);
+  }
+  // (each effort's word clear of its button's edges)
+  for (const el of menu.querySelectorAll('.runs-seg .btn')) {
+    const words = document.createRange();
+    words.selectNodeContents(el);
+    const room = el.getBoundingClientRect().width - words.getBoundingClientRect().width;
+    if (room < 6) out.push(`the menu’s “${el.textContent}” fills its button`);
+  }
   for (const name of ['Model', 'Effort'])
     if (menu.querySelectorAll(`[aria-label="${name}"] [aria-checked="true"]`).length !== 1)
       out.push(`the menu doesn’t have one ${name} picked`);
@@ -2569,7 +2584,7 @@ function conversation(doc, id, running, newest, own = false) {
  */
 function harnesses(now) {
   const hour = 3_600_000;
-  const efforts = ['low', 'medium', 'high'];
+  const efforts = ['low', 'medium', 'high', 'xhigh', 'max', 'persistent'];
   const one = (id, name, version, more) => ({ id, name, found: true, sealed: true, signedIn: true, version, ...more });
   return [
     one('claude', 'Claude Code', '2.1.322', {

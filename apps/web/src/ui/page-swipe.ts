@@ -14,7 +14,7 @@
  * can still scroll that way is left to it, and a finger held still before it moves is a press. A tap
  * is a tap.
  */
-import { type RefObject, useEffect } from 'react';
+import { type RefObject, useEffect, useRef } from 'react';
 import { closeBar, store } from '../app/store.ts';
 import { along, closes, drawnToward, HOLD_MS, judgeToward, MOVE_PX, speedToward, type Toward } from './bar-swipe.ts';
 
@@ -76,11 +76,21 @@ export function useSwipeToClose(
   handle: RefObject<HTMLElement | null>,
   card: RefObject<HTMLElement | null>,
   toward: Toward,
+  /** Something else than the page, closed its own way (the picker's sheet): no studio is seen through it. `on`: false, nothing swipes. */
+  other?: { on: boolean; close: () => void },
 ): void {
+  const close = useRef(other?.close);
+  close.current = other?.close;
+  const on = other?.on ?? true;
+  const sees = !other;
   useEffect(() => {
     const el = handle.current;
     const page = card.current;
-    if (!el || !page) return;
+    if (!on || !el || !page) return;
+    const see = (v: boolean) => {
+      if (sees) peek(page, v);
+    };
+    const shut = () => (close.current ?? closeBar)();
     let from: { x: number; y: number; at: number } | null = null;
     let swiping = false;
     let moves: { x: number; y: number; at: number }[] = [];
@@ -97,7 +107,7 @@ export function useSwipeToClose(
       page.style.willChange = state ? 'transform, opacity' : '';
     };
     const back = () => {
-      peek(page, false);
+      see(false);
       if (reducedMotion()) {
         place(null);
         return;
@@ -109,7 +119,7 @@ export function useSwipeToClose(
     const away = () => {
       if (reducedMotion()) {
         place(null);
-        closeBar();
+        shut();
         return;
       }
       const r = page.getBoundingClientRect();
@@ -117,7 +127,7 @@ export function useSwipeToClose(
       place('away', drawnToward(toward === 'up' || toward === 'left' ? -far - 8 : far + 8, toward));
       timer = window.setTimeout(() => {
         place(null);
-        closeBar();
+        shut();
       }, AWAY_MS);
     };
 
@@ -153,7 +163,7 @@ export function useSwipeToClose(
       const d = drawnToward(vertical(toward) ? dy : dx, toward);
       place('drag', d);
       // drawn partway, the studio shows through it
-      peek(page, Math.abs(d) >= PEEK_PX);
+      see(Math.abs(d) >= PEEK_PX);
     };
     const end = (e: TouchEvent) => {
       const was = from;
@@ -187,9 +197,9 @@ export function useSwipeToClose(
       el.removeEventListener('click', click, true);
       place(null);
       // (gone mid-swipe, drawn partway: the studio isn't left seeing through a page that isn't there)
-      peek(page, false);
+      see(false);
     };
-  }, [handle, card, toward]);
+  }, [handle, card, toward, on, sees]);
 }
 
 /**

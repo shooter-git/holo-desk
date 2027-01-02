@@ -1542,6 +1542,8 @@ upright, in the keyboard's place).
   one says nothing, so both stay plain. What stops it is red and said in words beside the model ("Used up",
   "Out of credit", "Key refused", "Not on the host now"). The colour is never the only sign: the button's
   title is the whole line ("Claude Code · Opus · medium · 20% left"), and the menu's head says it too.
+- **A phone's sheet** is put away with Done in its head, which stays as the rest scrolls, with a swipe down, or with a
+  tap on the page, some of which always shows over it.
 - **The menu** has the harness's models (a field to type one in, where it lists none; one to find a model by
   its name, where it lists more than a dozen), its efforts, Plan or
   API key for a harness with a key, the other harnesses that are ready with what each has left, why the

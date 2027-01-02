@@ -762,11 +762,7 @@ export function useCommandField({
     ? layout === 'phone-portrait'
       ? 'Search commands, tracks…'
       : 'Search commands, tracks, markers, sounds'
-    : ex
-      ? 'Reply…'
-      : layout === 'phone-portrait'
-        ? 'Ask, or type a command'
-        : 'Ask anything, or type a command';
+    : 'Ask HO[LO] anything…';
 
   return {
     mode,

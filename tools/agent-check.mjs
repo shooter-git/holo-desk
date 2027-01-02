@@ -1478,7 +1478,7 @@ const SCENARIOS = {
   },
 
   /** The field's picker: what's picked in its menu is the song's own at once; Stop stays in reach while the next is typed. */
-  async picker({ ctx, id, token }) {
+  async picker({ ctx, id, token, device }) {
     const page = await open(ctx, id);
     const choice = async () => (await api(`/api/agent/threads/${id}`, { token })).choice;
     const pick = page.locator('.talk-page .runs-pick');
@@ -1521,6 +1521,62 @@ const SCENARIOS = {
     if (await pick.isDisabled()) throw new Error('the picker still rests after Stop');
     await field(page).fill('');
     await page.close();
+
+    // a phone's is a sheet: put away with Done, with a swipe down, and with a tap over it, the page staying
+    const phones = await ctx.browser().newContext({
+      viewport: { width: 390, height: 844 },
+      deviceScaleFactor: 3,
+      isMobile: true,
+      hasTouch: true,
+    });
+    await phones.addInitScript(
+      ([t, d]) => {
+        try {
+          localStorage.setItem('holo:agent-token', t);
+          localStorage.setItem('holo:agent-device', d);
+        } catch {
+          // (a document with no storage of its own)
+        }
+      },
+      [token, device.id],
+    );
+    try {
+      const phone = await phones.newPage();
+      phone.setDefaultTimeout(15_000);
+      await phone.goto(`${base}/?project=${id}`);
+      await phone.getByRole('button', { name: 'Start the studio' }).tap();
+      await phone.locator('.track-row').first().waitFor();
+      await phone.locator('button[aria-label^="Commands"]:visible').first().tap();
+      const sheet = phone.locator('.runs-menu.sheet');
+      const touch = await phones.newCDPSession(phone);
+      const ways = {
+        Done: () => sheet.getByRole('button', { name: 'Done' }).tap(),
+        'a swipe down': async () => {
+          const r = await sheet.boundingBox();
+          const send = (type, y) =>
+            touch.send('Input.dispatchTouchEvent', { type, touchPoints: y === null ? [] : [{ x: 120, y }] });
+          await send('touchStart', r.y + 60);
+          for (let i = 1; i <= 8; i++) await send('touchMove', r.y + 60 + i * 30);
+          await send('touchEnd', null);
+        },
+        'a tap over it': async () => {
+          const r = await sheet.boundingBox();
+          await phone.touchscreen.tap(195, r.y - 40);
+        },
+      };
+      for (const [way, close] of Object.entries(ways)) {
+        await phone.locator('.runs-pick').tap();
+        await sheet.waitFor();
+        await phone.waitForTimeout(250);
+        await close();
+        await sheet.waitFor({ state: 'detached', timeout: 3000 }).catch(() => {
+          throw new Error(`${way} didn’t put the picker’s sheet away`);
+        });
+        if (!(await phone.locator('.talk-page').count())) throw new Error(`${way} closed the page with the sheet`);
+      }
+    } finally {
+      await phones.close();
+    }
   },
 
   /**

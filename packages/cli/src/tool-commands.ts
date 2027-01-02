@@ -12,6 +12,7 @@ import {
   type Args,
   check,
   describeTool,
+  measureMore,
   newMemory,
   noteArgText,
   TOOLS,
@@ -236,8 +237,11 @@ function noteArgs(tool: Tool, flags: Map<string, string | true>, how: Wording): 
 }
 
 /** Runs one of the agent's tools, its fields checked as the agent's are, its mistakes said in flags. */
+/** One of the agent's tools as a terminal runs it: `measure` with the whole mix's check, the map of its parts and the playbook, always. */
+export const terminalTool = (name: string): Tool | undefined => (name === 'measure' ? measureMore : toolNamed(name));
+
 export async function runTool(env: ToolEnv, name: string, given: Args, how: Wording): Promise<ToolResult> {
-  const tool = toolNamed(name);
+  const tool = terminalTool(name);
   if (!tool) throw new Error(`The agent has no tool "${name}"`);
   const checked = check(tool.args, given);
   if (!checked.ok) throw new Error(checked.errors.map((e) => terminalWords(e, tool, how)).join('\n'));
@@ -408,7 +412,7 @@ export async function toolCommand(ctx: ToolCommandContext): Promise<void> {
   if (command === 'measure' && words[0] === 'guide') {
     // the mixing and mastering guide reads no song, so it answers with HO[LO] not running too
     const how: Wording = { command: 'holo measure guide', positional: { field: 'what', say: 'WHAT' } };
-    const args = toolArgs(toolNamed('measure') as Tool, flags, how, ['json']);
+    const args = toolArgs(terminalTool('measure') as Tool, flags, how, ['json']);
     const topic = args.topic ?? words.slice(1).join(' ').trim();
     const offline = new Proxy({} as ToolEnv['api'], {
       get: () => {
@@ -539,12 +543,12 @@ export async function toolCommand(ctx: ToolCommandContext): Promise<void> {
 
     case 'measure': {
       const how: Wording = { command: 'holo measure', positional: { field: 'what', say: 'WHAT' } };
-      const args = toolArgs(toolNamed('measure') as Tool, flags, how, ['file', 'json', 'wait']);
+      const args = toolArgs(terminalTool('measure') as Tool, flags, how, ['file', 'json', 'wait']);
       if (args.attachment !== undefined) throw new Error('holo measure takes a recording as --file PATH');
       const what = words.shift();
       if (!what)
         throw new Error(
-          'holo measure take|mix|tracks|plugin|meters|file|tempo|depth|levels|guide …: say what to measure (holo help)',
+          'holo measure take|mix|tracks|plugin|meters|file|tempo|depth|check|parts|levels|guide …: say what to measure (holo help)',
         );
       const path = flag('file') || (what === 'file' ? words.join(' ').trim() : '');
       if (path) {
@@ -937,7 +941,7 @@ export async function toolCommand(ctx: ToolCommandContext): Promise<void> {
 
     case 'tool': {
       const name = words.shift() as string;
-      const tool = toolNamed(name);
+      const tool = terminalTool(name);
       const p = TOOL_PARITY[name];
       if (!tool) throw new Error(`The agent has no tool "${name}": holo tool lists them`);
       if (!p || !('commands' in p))

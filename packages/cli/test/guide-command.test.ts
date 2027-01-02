@@ -42,4 +42,9 @@ describe('holo measure guide', () => {
     expect(JSON.parse((await run(['guide', 'eq'], [['json', true]])).text).text).toContain('Cut before boosting');
     await expect(run(['guide', 'loud'])).rejects.toThrow(/--topic must be one of/);
   });
+
+  it('has the Mixing playbook as a topic, and opens as it always did without one', async () => {
+    expect((await run(['guide', 'playbook'])).text).toContain('# The Mixing playbook');
+    expect((await run(['guide'])).text).not.toContain('The Mixing playbook');
+  });
 });

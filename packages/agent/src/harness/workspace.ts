@@ -79,6 +79,8 @@ export interface McpTarget {
   job: string;
   workspace: string;
   middleC: 'C3' | 'C4';
+  /** The Mixing playbook is on. */
+  playbook?: boolean;
   /** Flags to start it with: an installed copy's loader (`loaderFlags()`), none elsewhere. */
   nodeFlags?: readonly string[];
   /** More for its environment: where Node keeps what it compiles of it, from one run to the next (`compiledEnv`). */
@@ -98,6 +100,7 @@ export function mcpServer(t: McpTarget): McpServer {
       HOLO_JOB: t.job,
       HOLO_JOB_TOKEN_FILE: join(t.workspace, TOKEN_FILE),
       HOLO_MIDDLE_C: t.middleC,
+      ...(t.playbook ? { HOLO_PLAYBOOK: '1' } : {}),
       ...t.env,
     },
   };

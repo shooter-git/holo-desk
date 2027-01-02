@@ -339,6 +339,9 @@ describe('measuring through the job’s routes', () => {
       expect(res.json()).toMatchObject({ reason: 'too-long' });
       expect(res.json().error).toMatch(/minutes to render here: measure fewer bars .* bounce/);
       expect((await s.post({ what: 'tracks' })).json().reason).toBe('too-long');
+      // (the whole mix's check shares the work out, so it takes a longer song to be too much)
+      for (const t of song.tracks) for (const r of t.regions) r.length = BAR * 6000;
+      expect((await s.post({ what: 'check' })).json().reason).toBe('too-long');
     } finally {
       await s.close();
     }

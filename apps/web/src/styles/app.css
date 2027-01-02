@@ -6967,6 +6967,12 @@ html[data-layout="phone-landscape"] .tray {
   min-width: 220px;
 }
 
+/* the Mixing playbook: its name stays beside the choice when the explanation opens under it */
+.agent-grid .agent-key:has(+ .agent-playbook),
+.agent-grid .agent-playbook {
+  align-self: first baseline;
+}
+
 /* Tell me outside HO[LO]: the choice as wide as its words, what it needs or does under it */
 .agent-notices > .seg {
   align-self: flex-start;

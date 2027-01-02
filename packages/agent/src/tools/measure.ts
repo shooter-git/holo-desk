@@ -868,10 +868,13 @@ function resultText(r: MeasureResult, song: Project, middleC: MiddleC): string {
       return `${r.name}: ${readingWords(r)}`;
     case 'depth':
       return depthText(r, song);
+    // (said by the Mixing playbook's own tool: playbook.ts)
+    case 'check':
+      return '';
   }
 }
 
-function pendingText(a: Extract<MeasureAnswer, { done: false }>, what: string): string {
+export function pendingText(a: Extract<MeasureAnswer, { done: false }>, what: string): string {
   const left =
     a.eta === null ? '' : a.eta < 90 ? `, about ${a.eta} s left` : `, about ${Math.round(a.eta / 60)} min left`;
   return [

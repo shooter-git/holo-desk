@@ -35,6 +35,8 @@
 //   - a reply's view is measured and laid out again while one of its sliders moves (it's laid out when
 //     what it shows changes, or its width: not each time the page renders again);
 //   - Settings › Agent's Tell me outside HO[LO] isn't whole: its three choices side by side, in the dialog;
+//   - its Mixing playbook isn't: Off and On side by side, its name beside them (over them on a phone), with
+//     its explanation open as well as folded;
 //   - Settings › Agent, for a song with its own choice, doesn't say so over the harnesses (what it runs
 //     with, and Follow these settings), whole and inside the dialog;
 //   - Settings › Agent's harnesses aren't a line each, whole: not exactly one picked, what picks or opens
@@ -1214,6 +1216,31 @@ function noticesFit() {
 }
 
 /**
+ * Settings › Agent's Mixing playbook: Off and On whole and side by side, its name on their line (or over
+ * them, at their left edge, where there's one column), and what its ⓘ unfolds inside the dialog.
+ */
+function playbookFits() {
+  const row = document.querySelector('.agent-playbook');
+  if (!row) return ['the Mixing playbook isn’t in Settings › Agent'];
+  const box = (row.closest('.content') ?? document.documentElement).getBoundingClientRect();
+  const out = [];
+  const buttons = [...row.querySelectorAll('.seg .btn')];
+  if (buttons.map((b) => b.textContent.trim()).join(', ') !== 'Off, On')
+    out.push('the playbook’s choices aren’t Off and On');
+  const seg = row.querySelector('.seg').getBoundingClientRect();
+  const range = document.createRange();
+  range.selectNodeContents(row.previousElementSibling);
+  const name = range.getBoundingClientRect();
+  const beside = Math.abs((name.top + name.bottom - seg.top - seg.bottom) / 2) < 4 && name.right <= seg.left;
+  const over = Math.abs(name.left - seg.left) < 2 && name.bottom <= seg.top && seg.top - name.bottom < 12;
+  if (!beside && !over) out.push('the playbook’s name isn’t beside its choices, nor just over them');
+  const hint = row.querySelector('.set-hint:not([hidden])')?.getBoundingClientRect();
+  if (hint && (hint.left < box.left - 1 || hint.right > box.right + 1))
+    out.push('the playbook’s explanation runs past the dialog');
+  return out;
+}
+
+/**
  * Settings › Agent, the open song with its own choice: a note over the harnesses saying what the song runs
  * with instead, and Follow these settings, its words and button whole and inside the dialog.
  */
@@ -2001,6 +2028,7 @@ const CHECKS = {
   wide,
   keptFits,
   noticesFit,
+  playbookFits,
   songChoiceFits,
   usageFits,
   keyFits,
@@ -2764,7 +2792,20 @@ function agentViews(page, layout, finger, running) {
       await page.locator('.agent-notices').scrollIntoViewIfNeeded();
     },
     () => page.keyboard.press('Escape'),
-    ['noticesFit', 'usageFits'],
+    ['noticesFit', 'playbookFits', 'usageFits'],
+  ];
+  const playbook = [
+    'Settings › Agent, the playbook explained',
+    async () => {
+      await press(control(page, 'Settings'));
+      await settingsTo(page, press, 'Agent');
+      const row = page.locator('.agent-playbook');
+      await row.scrollIntoViewIfNeeded();
+      await press(row.locator('.set-info'));
+      await row.locator('.set-hint:not([hidden])').waitFor();
+    },
+    () => page.keyboard.press('Escape'),
+    ['playbookFits'],
   ];
   // the same, every harness opened: its states, every limit, its plan, the requests by model
   const usage = [
@@ -2900,6 +2941,7 @@ function agentViews(page, layout, finger, running) {
     ? [[`${where}: working turn`, open, shut, [...checks, 'workingFits', 'threadRoom', 'queueFits']]]
     : [
         settings,
+        playbook,
         usage,
         keys,
         recording,

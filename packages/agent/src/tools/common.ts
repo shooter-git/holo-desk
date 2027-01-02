@@ -24,6 +24,7 @@ import { ApiError, type Attachment, type Image, type JobApi, type PlayedNote } f
 import type { ArgDef, Args } from '../args.ts';
 import { outOfDateBy, outOfDateLine } from '../edits/freeze.ts';
 import { tempoUpToDate } from '../edits/tempo.ts';
+import type { CheckMemory } from './check.ts';
 
 export type ToolKind = 'see' | 'change' | 'play' | 'ask';
 
@@ -49,6 +50,10 @@ export interface ToolMemory {
   lastListen: PlayedNote[] | null;
   /** The versions of the song named this turn (the version tool), for the reply's view to play or keep. */
   versions: string[];
+  /** The song as it was before this request's first change. */
+  first?: Project;
+  /** This request's mix checks, with the Mixing playbook on (playbook.ts); none without it. */
+  mix?: CheckMemory;
 }
 
 export const newMemory = (): ToolMemory => ({ listening: null, lastListen: null, versions: [] });
@@ -320,6 +325,9 @@ export async function change(
   }
   const r = await ctx.api.ops(ops, stepLabel(label), crypto.randomUUID());
   if (!r.ok) throw new ToolError('The studio refused the change');
+  // (one song a request; a session from a terminal or an app may go on to another)
+  if (ctx.memory.first?.id !== project.id) ctx.memory.first = project;
+  if (ctx.memory.mix?.song === project.id) ctx.memory.mix.changed = true;
   // a frozen track edited plays live until it's frozen again: said, so it's frozen again once done
   const thawed = outOfDateBy(project, after);
   if (thawed.length)

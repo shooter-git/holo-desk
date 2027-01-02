@@ -32,6 +32,8 @@
 //     its button;
 //   - Try again: a request that fails in passing shows Try again; pressed, the request carries on from
 //     where it was, the page shows it as one exchange, and one Undo takes the whole request back;
+//   - the Mixing playbook: off, a request's tools are as they were; turned on in Settings › Agent, the next
+//     request has its tools (a version kept and the song put back);
 //   - out of usage: a request its harness's limit refused says so, with when the limit starts again, and
 //     doesn't offer Try again;
 //   - a conversation moved to another harness (the host's choice changed from Claude Code to Codex): it
@@ -440,6 +442,39 @@ const SCENARIOS = {
     await track(page, 'Bass').waitFor();
     await page.locator('button[aria-label="Undo"]').first().click();
     await track(page, 'Bass').waitFor({ state: 'detached' });
+    await page.close();
+  },
+
+  /**
+   * Settings › Agent's Mixing playbook: off, a request's tools are as they were (`version` takes no "back",
+   * so nothing is put back); turned on there, the next request has its tools, and the song goes back to
+   * how the request found it once its version is kept.
+   */
+  async playbook({ ctx, id, token }) {
+    const page = await open(ctx, id);
+    const script = (reply) =>
+      `standin: track_set {"track": "Keys", "volume": -12}; version {"name": "Quieter", "back": true}; finish ${reply}`;
+    const volume = async () => (await api(`/api/projects/${id}`)).tracks.find((t) => t.name === 'Keys').channel.volume;
+    await api(`/api/agent/settings`, { method: 'PUT', token, body: { playbook: false } });
+    await ask(page, script('Without it'));
+    await page.locator('.talk-page .reply', { hasText: 'Without it' }).waitFor();
+    await until('the change was put back with the playbook off', async () => (await volume()) === -12);
+    await page.locator('button[aria-label="Undo"]').first().click();
+    await until('the undo didn’t land', async () => (await volume()) !== -12);
+    const was = await volume();
+    await page.locator('button[title^="Settings"], button[aria-label^="Settings"]').first().click();
+    await page.getByRole('tab', { name: 'Agent' }).click();
+    const row = page.locator('.agent-playbook');
+    await row.getByRole('button', { name: 'On', exact: true }).click();
+    await until(
+      'the switch didn’t stay on',
+      async () => (await api('/api/agent/settings', { token })).playbook === true,
+    );
+    await page.keyboard.press('Escape');
+    await ask(page, script('With it'));
+    await page.locator('.talk-page .reply', { hasText: 'With it' }).waitFor();
+    await until('the song wasn’t put back with the playbook on', async () => (await volume()) === was);
+    await api(`/api/agent/settings`, { method: 'PUT', token, body: { playbook: false } });
     await page.close();
   },
 

@@ -275,7 +275,11 @@ holo measure depth [--track Vocal]                 # front to back: what the sen
 holo measure plugin --track Vocal --plugin compressor   # what a plugin does (an EQ's curve, a reverb's decay)
 holo measure meters --seconds 8                    # the studio's meters while it plays (start playback first)
 holo measure file take.wav                         # a recording here (or the newest bounce)
+holo measure check [--track Vocals] [--file ref.wav] --wait 600   # the whole mix looked over: what's wrong in any style, how far
+                                                   #   from a reference, and how it is (a few minutes; --from/--to some bars)
+holo measure parts                                 # who plays in each section, doubles, what the faders already do
 holo measure guide [master]                        # the mixing and mastering guide: targets and steps, by topic
+                                                   #   (playbook: a whole mix or master, step by step)
 holo monitor phone                                 # the open studio plays the mix as a phone's speaker (laptop,
                                                    #   earbuds, car, mono, side; off): heard only, never bounced
 holo monitor reference Ref | holo monitor ab       # a reference track in place of the mix, at its loudness (A/B)

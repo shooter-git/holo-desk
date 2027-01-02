@@ -26,4 +26,5 @@ export * from './tools/common.ts';
 export { TOOLS, toolNamed } from './tools/index.ts';
 export { notationLength, placeNotes } from './tools/notes.ts';
 export { analysisText, analyzePlayed, playedText, recordedNotes } from './tools/play.ts';
+export { measureMore, toolsFor } from './tools/playbook.ts';
 export { instrumentRef } from './tools/tracks.ts';

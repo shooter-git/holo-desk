@@ -1543,6 +1543,7 @@ export class Jobs implements AgentHooks {
         token,
         ...(session ? { session } : {}),
         ...(auth === 'key' ? { auth } : {}),
+        ...(this.o.agentStore.settings().playbook ? { playbook: true } : {}),
         workspace,
         base: this.o.base(),
         // its ceiling: the runner's own limit is set a little past it, so this one comes first
@@ -2516,6 +2517,7 @@ export class Jobs implements AgentHooks {
     relays: Record<string, unknown>[];
     usage: { days: number; rows: UsageSum[]; keys?: { since: number; rows: KeySpend[] } };
     auths: Partial<Record<HarnessId, Auth>>;
+    playbook: boolean;
     /** The provider keys set in the environment of a runner, by name only: not used (they'd bill instead of a plan). */
     envKeys?: string[];
   } {

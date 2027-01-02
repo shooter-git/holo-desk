@@ -607,8 +607,8 @@ export function agentRoutes(
     }),
   );
 
-  // the requests that wait on a song: one's words changed (by the device that sent it), one taken
-  // out, and Send, which lets a held queue's first go
+  // the requests that wait on a song: one's words changed (by the device that sent it), one moved, one
+  // taken out, and Send, which lets a held queue's first go
   const queuedId = (req: { params: unknown }) => {
     const id = (req.params as Params).id ?? '';
     if (!QUEUED_ID.test(id)) throw bad('id is a waiting request’s id');
@@ -625,6 +625,15 @@ export function agentRoutes(
     '/api/agent/queue/:id',
     forDevice(async (req) => {
       theJobs.removeQueued(queuedId(req));
+      return { ok: true };
+    }),
+  );
+  app.post(
+    '/api/agent/queue/:id/move',
+    forDevice(async (req) => {
+      const { by } = body(req);
+      if (by !== -1 && by !== 1) throw bad('by is -1 (a place sooner) or 1 (a place later)');
+      theJobs.moveQueued(queuedId(req), by);
       return { ok: true };
     }),
   );

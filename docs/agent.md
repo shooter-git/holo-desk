@@ -247,6 +247,7 @@ Turning the agent off cancels every job, so the job-scoped routes answer 403.
 | `GET /api/agent/threads/:project` | | `{thread, job, choice, runsWith, queue, held, now}`. `thread` is `{id, harness, turns:[{job, request, reply, label, state, at, permission?, brief?, briefWarnings?, view?, go?, error?, harness?, model?, effort?, stop?, continues?, wait?}]}`, or null. `queue` is the requests that wait on the song, in order (`[{id, text, device, at}]`), `held` whether they wait for Send, and `asks` whether that's behind a reply's question (below, "The queue"). `choice` is the song's own `{harness, model, effort}`, or null while it follows Settings › Agent; `runsWith`, what its next request runs with either way: its `harness` is the one named (the song's, or Settings'), even when no runner has it now, or the one the host picks when none is named (null: there's none to pick). `job` is the song's job that's running or waiting for a click (a `JobView`), or null: after a reload, its button comes back. `now` is the host's time (ms). |
 | `GET /api/agent/away/:project` | `?from=` (a revision) | `{away}`: what this device's studio, back on the song at revision `from`, picks up of the changes its job saved on the server while it was away (below): `{job, label, running, base, head, batches:[{batch}], song}`, the batches after `from` by id, `head` the revision they bring the song to and `song` the song then, read together (no save comes between them), `label` the job's once it has finished (its last batch's before). From a revision before the run (a save of the studio's got there, its answer lost), the whole run, `base` its first revision; otherwise `base` is `from`. `away` is null when there's nothing to pick up from `from`: no such run of the song's latest job of this device's, `from` past its first revision but not one of its own, or the song saved since by someone else. 400 for a `from` that isn't a revision. |
 | `PUT /api/agent/queue/:id` | `{text}` | `{ok}`. A waiting request's words, changed: only by the device that sent it (403). 404 for none such (or one just starting); 400 for an id or words that aren't. |
+| `POST /api/agent/queue/:id/move` | `{by}` | `{ok}`. A waiting request, a place sooner (`by` -1) or later (1): any allowed device may. At the end it's moved toward, it stays. 404 for none such (or one just starting); 400 for another `by`. |
 | `DELETE /api/agent/queue/:id` | | `{ok}`. A waiting request, taken out: any allowed device may. 404 for none such. |
 | `POST /api/agent/queue/:id/send` | | `{job}`: **Send**. A held queue's first request starts now. It passes over a reply that waits for an OK. 409 `not-first` for any other, `busy` while a request works on the song, and refused as a request is (`no-runner`, `no-harness`, `not-sealed`, `signed-out`, `choose`): it then stays first. |
 | `PUT /api/agent/threads/:project/choice` | `{harness, model?, effort?, auth?}`, or `{harness: null}` | The song's conversation as `GET` answers it. What the song's requests run with from here on: its own choice (below, "A song's own choice"), or with `harness: null` what Settings › Agent says again. 404 for no such song; 400 for a harness, model or effort that isn't one; 409 `busy` while a job runs on the song, and for a choice a request couldn't run with now, refused as that request would be (`no-runner`, `no-harness`, `signed-out`, `not-sealed`, `choose`, `no-key`, `old-runner`), so a song is never set to what can't run. `auth`: its plan or its API key (none: as Settings › Agent has it for the harness); `GET` says it in `choice`, and `runsWith.auth: 'key'` when a request would run on the key. The studios with the song open hear `agent-thread`. |
@@ -407,9 +408,9 @@ says what its account has left and what the requests through HO[LO] used:
 - A harness that isn't installed says only that; one signed out says so, and opened, only what was
   counted.
 
-Outside Settings › Agent, one place says anything of it: the line under the agent's page's header
-(below, "The page"), with what's left for the model the song's conversation runs with. No bar, badge
-or notice elsewhere in the studio.
+Outside Settings › Agent, one place says anything of it: the picker in the agent's page's field, or on a
+phone on its side the line under the page's header (below, "The page"), with what's left for the model the
+song's conversation runs with. No bar, badge or notice elsewhere in the studio.
 
 **Model and Effort** list the harness's own names, with no line under them unless one saved is no
 longer offered. Such a model or effort stays selected, labeled "(no longer offered)", with a line saying
@@ -437,7 +438,7 @@ the desktop. A song can have its own instead (below, "A song's own choice"). A r
 
 ### Usage
 
-Two things, shown in Settings › Agent (above; what's left also in the line under the page's header),
+Two things, shown in Settings › Agent (above; what's left also in the picker in the page's field),
 both as the vendors and their harnesses
 report them: HO[LO] works nothing out, and asks no vendor anything itself. docs/agent-harnesses.md,
 "Limits and usage", says where each harness's come from.
@@ -1425,7 +1426,7 @@ with `queue`, which the studio's field always sends: the host decides). Only a q
 request doesn't steer the one that works, and that one isn't told of it.
 
 - **Kept** in `agent_queue(id, project, device, text, context, attachments, at)`: its words, the device
-  that sent it, what its studio showed and the files that went with it, in the order sent. Five a song
+  that sent it, what its studio showed and the files that went with it, in the order sent, until one is moved. Five a song
   at most (`QUEUE_MOST`). A restart of HO[LO] keeps it. A scan's preset never waits (it's for the scan
   open now): it's refused as before while the song is busy.
 - **Its turn.** When the request before it is done, the first that waits starts by itself
@@ -1444,10 +1445,10 @@ request doesn't steer the one that works, and that one isn't told of it.
 - **Nothing goes ahead of what waits.** A request that doesn't queue (a scan's task, a studio from
   before the queue) is refused while others wait on the song (409 `queue-waits`). One being started
   doesn't begin once the agent is turned off or its device let go meanwhile.
-- **Reworded** by the device that sent it, **taken out** by any allowed device. It goes with its
+- **Reworded** by the device that sent it, **moved** a place at a time or **taken out** by any allowed device. It goes with its
   conversation started over, with the agent turned off, and with its device let go.
 - **On the page** (`Queue` in apps/web/src/ui/AgentQueue.tsx), under the conversation: "Then", a row
-  each with its words, Reword (this device's own) and Take it out; held, "Waiting: Send lets them go
+  each with its words and a ⋯ menu: Move up, Move down, Edit (this device's own), Copy and Delete; held, "Waiting: Send lets them go
   on", and Send on the first; behind a reply's question, "Waiting for your answer above: or Send, to
   go on without it". A request the field sends while one works shows there, not as an exchange; one
   that can't join (five wait already) is said under the field, with what was typed and attached back
@@ -1490,8 +1491,8 @@ it on the page. That choice is the song's alone: the other songs go on following
   the conversation so far, as a harness that takes a conversation over is (`Threads.billed`).
 
 **The chooser** (`Chooser` in apps/web/src/ui/AgentChooser.tsx; its rules in `offers`,
-ui/agent-chooser.ts) opens under the conversation from the line under the page's header, from Continue
-with… under a failed reply, and from the bar's command "Continue this conversation with…":
+ui/agent-chooser.ts) opens under the conversation from Continue
+with… under a failed reply, on a phone on its side from the line under the page's header, and from the bar's command "Continue this conversation with…":
 
 - **The harnesses that are ready, as buttons**: found, limited to HO[LO]'s tools, nothing under way on
   them (an update), and either on its plan (signed in, and not out of usage with every model: a limit
@@ -1525,6 +1526,25 @@ with… under a failed reply, and from the bar's command "Continue this conversa
 - Otherwise the button is **Use for this song**: nothing runs, and the song's next request does with
   it. That's also the chooser under a failed request nothing can carry on (its only harness ran out),
   so what the song runs with can still be changed (`chooserFor`).
+
+**The picker** (`RunsPicker` and `RunsMenu` in apps/web/src/ui/AgentRuns.tsx; its words in `runsPick`,
+ui/agent-chooser.ts) is the quick way, in the page's field: a button with the mark of the company behind the model
+(`CompanyMark.tsx`), the model and the effort ("Opus ·
+Medium", with "· API" on a key), and the menu it opens over the field (a sheet from the foot of a phone held
+upright, in the keyboard's place).
+
+- **Its border says what's left** of the tightest limit the model counts against: plain at half or more,
+  yellow under half, red at a fifth or less. An API key has no such share and a harness that doesn't report
+  one says nothing, so both stay plain. What stops it is red and said in words beside the model ("Used up",
+  "Out of credit", "Key refused", "Not on the host now"). The colour is never the only sign: the button's
+  title is the whole line ("Claude Code · Opus · medium · 20% left"), and the menu's head says it too.
+- **The menu** has the harness's models (a field to type one in, where it lists none; one to find a model by
+  its name, where it lists more than a dozen), its efforts, Plan or
+  API key for a harness with a key, the other harnesses that are ready with what each has left, why the
+  rest aren't offered, and As in Settings. It offers what the chooser does (`offers`) and sends the same
+  choice (`setChoice`), at once: one at a time, in the order picked. A harness with no defaults is sent once
+  both its model and its effort are chosen. Choosing the effort that's the model's default follows the default.
+- It rests while a request works on the song, as the chooser does.
 
 ## Undo grouping (studio)
 
@@ -1617,11 +1637,19 @@ server and the studio, and importing only `@holo/session`.
 
 **Blocks:** `text` (and `quiet`), `row`, `group` (with a `title`), `list` (rows of `text`, `detail`, and a
 `do`), `table` (`head`, `rows` of words, numbers, or a text, button, slider or toggle), `button`
-(a label and a `do`), `choice` (a switch of two to six options: the one clicked stays lit), `slider` and
+(a label and a `do`), `choice` (a switch of two to six options: the one clicked stays lit, or where each sets a value, the one
+the song has), `slider` (drawn
+as a knob with `knob`, but for a volume or a send, which travel as faders) and
 `toggle` (bound to a setting), `chart` (points `{y, x?, label?, go?}`, as a `line`, `bars` or `dots`,
 with a `unit`, `min`, `max` and a `ref` line), `notes` and `wave` (a few bars of a track's notes, or its
 recording, as the song is or as a version had it). A recording's `notes` are its sung notes where they play
 now, faint where they were sung when an edit moved them, so a shifted or tuned take shows its edit.
+
+**How they're drawn** is the studio's, never the agent's to say (`apps/web/src/ui/AgentView.tsx`): a group is a
+plugin's panel, its title beside a lit badge in its track's colour when everything in it is one track's, else the
+lamp's gold, numbered where a view has more than one; settings in turn at the top of a view share a panel, and knobs in turn sit side by side; a
+chart, notes and a waveform are displays, as a plugin window's; its knobs are the plugins' metal ones, and a
+slider has a metal cap.
 
 **Actions** (`do`): `play` (bars `from` to `to` of a version, or of the song as it is, with some tracks
 `solo`; clicked again it stops), `go` (a bar, a track, a region, a track's `notes` from one position to
@@ -1712,8 +1740,15 @@ button and the swipe down all bring it; a second press of the slash button puts 
   shows its request over the start of its reply, on as many lines as there's room for (to three and
   six), the turn nearest the newest first, never so many that the page would scroll
   (`apps/web/src/ui/turn-room.ts`).
+  Each request says when it was asked (`ui/said-at.ts`; the host keeps no time a reply ended), and it and its
+  reply have a button that copies them whole; words held or dragged over are selected, to copy a part.
   A request working shows its line, how long it has worked (on the host's clock, a second at a time,
-  only while it's shown) and Stop. What's typed finds commands in a list over the field, its first row
+  only while it's shown) and Stop. With the agent on, the field is a box of its own: the files going with
+  the request, the words, and under them a row with the paperclip, the picker ("A song's own choice"), the
+  mic, Stop while a request works, and Send. Send asks the agent whatever row is lit in the list; with
+  nothing found but "Ask the agent" there's no list. A phone on its side has no height for the box: its field stays one line, with what
+  the conversation runs with in a line under the header, and Stop beside the working line.
+  What's typed finds commands in a list over the field, its first row
   nearest it; the field grows with the words to six lines, Enter sends or runs the row, Shift Enter
   starts a new line. A row of the list closes the page, as the bar does.
 - **Opening and closing.** It opens at the foot of the conversation and reads it afresh (again if the

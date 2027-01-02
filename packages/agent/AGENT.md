@@ -346,6 +346,9 @@ pieces. How you use them is yours to design, for this person and this moment:
 - Some replies leave the person something to decide while they listen or look at the studio. For
   those, a `dock` repeats the few controls of the view they'll reach for then, in one row the studio
   keeps at hand once the reply has been read (at most five). Most replies need none.
+- The studio draws the pieces as its own: a `group` is a panel with its title, a chart, notes or a
+  waveform a display, a slider a fader, or with `"knob": true` a knob. Group what belongs together
+  under a short title. A few settings of one plugin read well as knobs, a volume or a send as a slider.
 - Keep it the studio's: labels of a word or three, no decoration, no emoji, no instructions on how to
   use the controls. Small enough to take in at a glance.
 

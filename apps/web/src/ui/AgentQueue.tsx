@@ -2,14 +2,30 @@
  * On the agent's page, under the song's conversation: the requests that wait on the song behind the one
  * that works, in the order they'll start. Each starts by itself when the one before it is done. After
  * one that failed or was stopped they wait for Send, on the first; behind a reply that asks for the
- * user's OK they wait for the answer, or for Send, which passes the question over. The device that sent one may reword
- * it; any allowed device may take one out.
+ * user's OK they wait for the answer, or for Send, which passes the question over. Each
+ * has a ⋯ menu: a place sooner or later, its words changed (by the device that sent it) or copied, or
+ * taken out (any allowed device may move one or take it out).
  */
-import { Pencil, X } from 'lucide-react';
-import { useState } from 'react';
+import { ArrowDown, ArrowUp, Copy, Ellipsis, Pencil, Trash2 } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
 import { type Queued, queued, useAgent } from '../app/agent.ts';
+import { closeMenu, type MenuEntry, openMenu } from './menu.tsx';
 
-function Row({ q, project, mine, send }: { q: Queued; project: string; mine: boolean; send: boolean }) {
+function Row({
+  q,
+  project,
+  mine,
+  send,
+  first,
+  last,
+}: {
+  q: Queued;
+  project: string;
+  mine: boolean;
+  send: boolean;
+  first: boolean;
+  last: boolean;
+}) {
   const [text, setText] = useState<string | null>(null);
   const [failed, setFailed] = useState('');
   const [busy, setBusy] = useState(false);
@@ -27,6 +43,48 @@ function Row({ q, project, mine, send }: { q: Queued; project: string; mine: boo
       )
       .finally(() => setBusy(false));
   };
+  // its menu goes as it starts, is taken out or moves (from another device too): what it offered is past
+  const open = useRef(false);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: put away as its place changes, and as it goes
+  useEffect(
+    () => () => {
+      if (open.current) closeMenu();
+    },
+    [first, last],
+  );
+  const menu = (): MenuEntry[] => [
+    // (one alone has nowhere to go)
+    ...(first && last
+      ? []
+      : ([
+          {
+            label: 'Move up',
+            icon: <ArrowUp size={14} />,
+            disabled: first,
+            onSelect: () => void act({ move: -1 }),
+          },
+          {
+            label: 'Move down',
+            icon: <ArrowDown size={14} />,
+            disabled: last,
+            onSelect: () => void act({ move: 1 }),
+          },
+          'sep',
+        ] satisfies MenuEntry[])),
+    ...(mine ? [{ label: 'Edit', icon: <Pencil size={14} />, onSelect: () => setText(q.text) }] : []),
+    // (a page served over plain http on the network may not write to the clipboard)
+    ...(navigator.clipboard
+      ? [
+          {
+            label: 'Copy',
+            icon: <Copy size={14} />,
+            onSelect: () => void navigator.clipboard.writeText(q.text).catch(() => undefined),
+          },
+        ]
+      : []),
+    'sep',
+    { label: 'Delete', icon: <Trash2 size={14} />, danger: true, onSelect: () => void act({ remove: true }) },
+  ];
   if (text !== null)
     return (
       <div className="talk-queued editing">
@@ -66,26 +124,22 @@ function Row({ q, project, mine, send }: { q: Queued; project: string; mine: boo
           Send
         </button>
       )}
-      {mine && (
-        <button
-          type="button"
-          className="btn icon ghost"
-          title="Reword it"
-          aria-label="Reword it"
-          onClick={() => setText(q.text)}
-        >
-          <Pencil />
-        </button>
-      )}
       <button
         type="button"
         className="btn icon ghost"
-        title="Take it out"
-        aria-label="Take it out"
+        title="More"
+        aria-label={`More for “${q.text.slice(0, 40)}”`}
+        aria-haspopup="menu"
         disabled={busy}
-        onClick={() => void act({ remove: true })}
+        onClick={(e) => {
+          const r = e.currentTarget.getBoundingClientRect();
+          openMenu(r.left, r.bottom + 4, menu(), () => {
+            open.current = false;
+          });
+          open.current = true;
+        }}
       >
-        <X />
+        <Ellipsis />
       </button>
       {failed && (
         <div className="talk-queue-note" role="alert">
@@ -120,7 +174,15 @@ export function Queue({ project, folded = false }: { project: string; folded?: b
     <div className="talk-queue" role="group" aria-label="Requests waiting">
       <div className="talk-queue-title">{queueTitle(thread)}</div>
       {thread.queue.map((q, i) => (
-        <Row key={q.id} q={q} project={project} mine={q.device === me} send={thread.held && i === 0} />
+        <Row
+          key={q.id}
+          q={q}
+          project={project}
+          mine={q.device === me}
+          send={thread.held && i === 0}
+          first={i === 0}
+          last={i === thread.queue.length - 1}
+        />
       ))}
     </div>
   );

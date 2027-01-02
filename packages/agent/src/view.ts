@@ -101,7 +101,8 @@ export type Block =
   | { table: { head?: string[]; rows: Cell[][] } }
   | { button: string; do: Action }
   | { choice: { label: string; do: Action }[] }
-  | { slider: Binding; label?: string; min?: number; max?: number }
+  /** (`knob`: drawn as a knob, as a plugin's window has it.) */
+  | { slider: Binding; label?: string; min?: number; max?: number; knob?: boolean }
   | { toggle: Binding; label?: string }
   | { chart: Point[]; kind?: ChartKind; unit?: string; min?: number; max?: number; ref?: number }
   | { notes: Span }
@@ -467,7 +468,8 @@ export function checkView(input: unknown, strict = false): ViewCheck {
         };
       }
       case 'slider': {
-        fields(at, o, ['slider', 'label', 'min', 'max']);
+        fields(at, o, ['slider', 'label', 'min', 'max', 'knob']);
+        if (o.knob !== undefined && typeof o.knob !== 'boolean') fail(at, 'knob is true or false');
         const label = optText(at, o.label, LIMITS.label, 'its label');
         const min = optNumber(at, o.min, 'min');
         const max = optNumber(at, o.max, 'max');
@@ -477,6 +479,7 @@ export function checkView(input: unknown, strict = false): ViewCheck {
           ...(label ? { label } : {}),
           ...(min !== undefined ? { min } : {}),
           ...(max !== undefined ? { max } : {}),
+          ...(o.knob ? { knob: true } : {}),
         };
       }
       case 'toggle': {

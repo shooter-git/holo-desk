@@ -243,3 +243,65 @@ describe('the studio’s commands', () => {
     expect(V.runCommand('launch')).toBe(false);
   });
 });
+
+describe('how a view’s pieces are put together', () => {
+  const set = (track: string, param: string, knob = false) => ({
+    slider: { track, param },
+    ...(knob ? { knob: true } : {}),
+  });
+  it('puts settings in turn on one panel at the top, and knobs in turn side by side', async () => {
+    const { inTurn } = await import('../src/ui/AgentView.tsx');
+    const blocks = [{ text: 'a' }, set('t', 'volume'), set('t', 'fx:x:mix', true), { text: 'b' }, set('t', 'pan')];
+    expect(inTurn(blocks, true).map((r) => [r.panel ?? false, r.from, r.blocks.length])).toEqual([
+      [false, 0, 1],
+      [true, 1, 2],
+      [false, 3, 1],
+      [true, 4, 1],
+    ]);
+    // in a panel: the knobs alone, and a volume or a send is never one
+    const inside = [
+      set('t', 'fx:x:mix', true),
+      set('t', 'pan', true),
+      set('t', 'volume', true),
+      set('t', 'send:b', true),
+    ];
+    expect(inTurn(inside, false).map((r) => [r.knobs ?? false, r.blocks.length])).toEqual([
+      [true, 2],
+      [false, 1],
+      [false, 1],
+    ]);
+  });
+  it('puts switches in turn side by side', async () => {
+    const { inTurn } = await import('../src/ui/AgentView.tsx');
+    const on = (param: string) => ({ toggle: { track: 't', param } });
+    const runs = inTurn([set('t', 'fx:x:mix', true), on('fx:x:sync'), on('on:x'), { text: 'a' }, on('mute')], false);
+    expect(runs.map((r) => [r.switches ?? false, r.from, r.blocks.length])).toEqual([
+      [false, 0, 1],
+      [true, 1, 2],
+      [false, 3, 1],
+      [true, 4, 1],
+    ]);
+  });
+  it('lights the value the song has in a choice of values', async () => {
+    const { valueNow } = await import('../src/ui/AgentView.tsx');
+    const song = newProject('Song');
+    const t = newTrack('Lead', { type: 'synth', preset: 'Fat Mono' });
+    const delay = newPlugin('delay');
+    delay.params.division = 4;
+    t.channel.inserts = [delay];
+    song.tracks = [t];
+    const to = (value: number) => ({ do: { set: { track: t.id, param: `fx:${delay.id}:division` }, value } });
+    expect(valueNow(song, [to(3), to(4), to(1)])).toBe(1);
+    delay.params.division = 1;
+    expect(valueNow(song, [to(3), to(4), to(1)])).toBe(2);
+    // none of them is what it has; and a choice of something else keeps what was clicked
+    expect(valueNow(song, [to(3), to(4)])).toBe(-1);
+    expect(valueNow(song, [to(3), { do: { ask: 'Another' } }])).toBeNull();
+  });
+  it('knows a group that’s all one track’s', async () => {
+    const { trackOf } = await import('../src/ui/AgentView.tsx');
+    expect(trackOf([set('t', 'volume'), { row: [{ toggle: { track: 't', param: 'mute' } }] }])).toBe('t');
+    expect(trackOf([set('t', 'volume'), { notes: { track: 'u', from: 1, to: 2 } }])).toBeNull();
+    expect(trackOf([{ text: 'nothing' }])).toBeNull();
+  });
+});

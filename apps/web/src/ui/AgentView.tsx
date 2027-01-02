@@ -23,9 +23,9 @@ import {
   type Span,
   type View,
 } from '@holo/agent/view';
-import { barToTick, firstBar, type Project } from '@holo/session';
+import { barToTick, firstBar, type ParamDef, type Project } from '@holo/session';
 import { ChevronRight, Play, Square } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { type CSSProperties, type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 import {
   askNext,
   commandInfo,
@@ -49,8 +49,9 @@ import { closeForStudio } from '../app/page-layout.ts';
 import { useApp } from '../app/store.ts';
 import { recordingNotes } from '../audio/notes.ts';
 import { editableNotes } from './AudioNotes.tsx';
-import { dbToFader, faderToDb } from './controls.tsx';
+import { dbToFader, faderToDb, Knob } from './controls.tsx';
 import { prepare, useFrame, useSize } from './frame.ts';
+import { PanelContext } from './knob-faces.tsx';
 import { centredRange, drawMiniNotes, type MiniNote, rangeOf } from './mini-notes.ts';
 import { useFitView } from './view-fit.ts';
 import { drawClipWave } from './wave.ts';
@@ -162,7 +163,19 @@ function ActionButton({
   );
 }
 
-/** A two-or-more-way switch: the option last clicked stays lit (an A/B, the original against the new). */
+/** Which option of a choice of values the song has now (a delay's division): its place, or -1; null for a choice of anything else. */
+export function valueNow(song: Project | null, options: readonly { do: Action }[]): number | null {
+  if (!options.every((o) => 'set' in o.do)) return null;
+  return options.findIndex(({ do: a }) => {
+    const info = song && 'set' in a ? bindingInfo(song, a.set) : null;
+    return !!info && 'set' in a && Math.abs(info.value - a.value) <= 1e-6 * Math.max(1, info.max - info.min);
+  });
+}
+
+/**
+ * A two-or-more-way switch: the option last clicked stays lit (an A/B, the original against the new), or,
+ * where each sets a value, the one the song has, however it came to have it.
+ */
 function Choice({
   ctx,
   options,
@@ -177,12 +190,13 @@ function Choice({
   const [lit, setLit] = useState<number | null>(null);
   const playing = usePlaying();
   const song = useApp((s) => s.project);
+  const now = valueNow(song, options);
   return (
     <div className="seg">
       {options.map((o, i) => {
         const key = `${ctx.job}:${at}.${i}`;
         const words = controlWords(actionWords(o.do, song), o.label, compact);
-        const on = 'play' in o.do ? playing === key : lit === i;
+        const on = 'play' in o.do ? playing === key : (now ?? lit) === i;
         return (
           <button
             key={i}
@@ -277,6 +291,10 @@ function Slider({ b, label, min, max }: { b: Binding; label?: string; min?: numb
     slide(b, v);
     if (!pressed.current) idle.current = window.setTimeout(end, 400);
   };
+  // what's lit of its slot: from its start, or from nothing where the setting goes both ways (a pan)
+  const zero = info.scale !== 'fader' && lo < 0 && hi > 0 ? t.to(0) * 100 : 0;
+  const to = (pos / STEPS) * 100;
+  const lit = { '--from': `${Math.min(zero, to)}%`, '--to': `${Math.max(zero, to)}%` } as CSSProperties;
   return (
     <label className="v-slider">
       <span className="v-label">{label ?? info.name}</span>
@@ -285,6 +303,7 @@ function Slider({ b, label, min, max }: { b: Binding; label?: string; min?: numb
         min={0}
         max={STEPS}
         value={pos}
+        style={lit}
         aria-valuetext={bindingText(info, info.value)}
         onPointerDown={() => {
           pressed.current = true;
@@ -306,6 +325,50 @@ function Slider({ b, label, min, max }: { b: Binding; label?: string; min?: numb
       />
       <span className="v-value">{bindingText(info, info.value)}</span>
     </label>
+  );
+}
+
+/** Whether a slider is drawn as a knob: asked to be, and not one that travels as a fader. */
+const asKnob = (b: Block): boolean =>
+  'slider' in b && !!b.knob && b.slider.param !== 'volume' && !b.slider.param.startsWith('send:');
+
+/** A setting on a knob, as a plugin's window has it: a drag, or a burst of keys, is one undo step. */
+function KnobSetting({ b, label, min, max }: { b: Binding; label?: string; min?: number; max?: number }) {
+  const song = useApp((s) => s.project);
+  const info = song ? bindingInfo(song, b) : null;
+  const held = useRef(false);
+  const end = () => {
+    if (!held.current) return;
+    held.current = false;
+    slideEnd();
+  };
+  // (gone mid-drag, its step still ends)
+  const ends = useRef(end);
+  ends.current = end;
+  useEffect(() => () => ends.current(), []);
+  if (info?.kind !== 'number') return null;
+  // (a channel's own on a knob is its pan, −1 to 1: said in 64ths, as everywhere)
+  const by = info.def ? 1 : 64;
+  const lo = (min ?? info.min) * by;
+  const hi = (max ?? info.max) * by;
+  const own: ParamDef = info.def ?? { id: b.param, name: info.name, min: lo, max: hi, default: 0, unit: 'LR' };
+  const def = { ...own, min: lo, max: hi, default: Math.min(hi, Math.max(lo, own.default)) };
+  return (
+    <div className="v-knob">
+      <Knob
+        size={30}
+        def={def}
+        value={Math.min(hi, Math.max(lo, info.value * by))}
+        label={label ?? own.name}
+        onBegin={() => {
+          if (held.current) return;
+          held.current = true;
+          slideStart(b);
+        }}
+        onChange={(v) => slide(b, v / by)}
+        onEnd={end}
+      />
+    </div>
   );
 }
 
@@ -372,8 +435,15 @@ function Chart({
     const c = prepare(canvas.current, w, CHART_H);
     if (!c) return;
     c.clearRect(0, 0, w, CHART_H);
-    const accent = token('--accent', '#4c8dff');
-    const line = token('--line-2', 'rgba(255,255,255,0.14)');
+    // (lit in the lamp's colour, as a plugin's display is)
+    const accent =
+      getComputedStyle(canvas.current as Element)
+        .getPropertyValue('--lamp')
+        .trim() || '#ffc95c';
+    const line = token('--line-3', 'rgba(255,255,255,0.14)');
+    // the display's grid: quarters of its height
+    c.fillStyle = 'rgba(255,255,255,0.045)';
+    for (let i = 1; i < 4; i++) c.fillRect(0, Math.round((CHART_H * i) / 4), w, 1);
     if (refLine !== undefined) {
       c.strokeStyle = line;
       c.lineWidth = 1;
@@ -398,13 +468,19 @@ function Chart({
       c.globalAlpha = 1;
     } else {
       if (kind === 'line' && points.length > 1) {
-        c.lineWidth = 1.5;
         c.beginPath();
         points.forEach((p, i) => {
           const x = px(xs[i] as number);
           if (i === 0) c.moveTo(x, py(p.y));
           else c.lineTo(x, py(p.y));
         });
+        // (a wider, fainter stroke under the line is its glow, as a knob's arc has)
+        c.lineJoin = 'round';
+        c.globalAlpha = 0.22;
+        c.lineWidth = 6;
+        c.stroke();
+        c.globalAlpha = 1;
+        c.lineWidth = 1.75;
         c.stroke();
       }
       points.forEach((p, i) => {
@@ -479,9 +555,7 @@ function SpanView({ ctx, span, wave }: { ctx: Ctx; span: Span; wave: boolean }) 
     const c = prepare(canvas.current, w, SPAN_H);
     if (!c) return;
     c.clearRect(0, 0, w, SPAN_H);
-    c.fillStyle = token('--bg-2', 'rgba(255,255,255,0.04)');
-    c.fillRect(0, 0, w, SPAN_H);
-    const color = token('--text', '#e8ebef');
+    const color = track.color || token('--accent', '#4c8dff');
     let done = true;
     if (wave) {
       const view = {
@@ -606,12 +680,114 @@ function ListView({ ctx, items, at }: { ctx: Ctx; items: ListItem[]; at: string 
   );
 }
 
-function BlockView({ ctx, block: b, at }: { ctx: Ctx; block: Block; at: string }) {
+/** The track everything in these blocks is about (what they set, and the bars they draw), when it's one; else null. */
+export function trackOf(blocks: readonly Block[]): string | null {
+  const ids = new Set<string>();
+  const act = (a: Action | undefined) => a && 'set' in a && ids.add(a.set.track);
+  const walk = (b: Block | string | number): void => {
+    if (typeof b !== 'object') return;
+    if ('row' in b) b.row.forEach(walk);
+    else if ('group' in b) b.group.forEach(walk);
+    else if ('table' in b) b.table.rows.flat().forEach(walk);
+    else if ('list' in b) for (const it of b.list) act(it.do);
+    else if ('choice' in b) for (const o of b.choice) act(o.do);
+    else if ('button' in b) act(b.do);
+    else if ('slider' in b) ids.add(b.slider.track);
+    else if ('toggle' in b) ids.add(b.toggle.track);
+    else if ('notes' in b) ids.add(b.notes.track);
+    else if ('wave' in b) ids.add(b.wave.track);
+  };
+  blocks.forEach(walk);
+  return ids.size === 1 ? ([...ids][0] as string) : null;
+}
+
+/** A group: a panel, its title beside a lit badge in its one track's colour (the lamp's otherwise). */
+function Panel({
+  blocks,
+  title,
+  number,
+  children,
+}: {
+  blocks: readonly Block[];
+  title?: string;
+  /** Its place among the view's panels, on its badge; none where it's the only one. */
+  number?: number;
+  children: ReactNode;
+}) {
+  const id = useMemo(() => trackOf(blocks), [blocks]);
+  const color = useApp((s) => (id ? s.project?.tracks.find((t) => t.id === id)?.color : undefined));
+  return (
+    <div className="v-group" style={color ? ({ '--stripe': color } as CSSProperties) : undefined}>
+      {title && (
+        <div className="v-title">
+          <i aria-hidden="true">{number}</i>
+          {title}
+        </div>
+      )}
+      {children}
+    </div>
+  );
+}
+
+/** Blocks in turn, the knobs among them side by side, and so the switches; `top`, a view's own: its settings in turn share a panel. */
+export function inTurn(
+  blocks: readonly Block[],
+  top: boolean,
+): { knobs?: true; switches?: true; panel?: true; from: number; blocks: Block[] }[] {
+  const out: { knobs?: true; switches?: true; panel?: true; from: number; blocks: Block[] }[] = [];
+  blocks.forEach((b, i) => {
+    const kind =
+      top && ('slider' in b || 'toggle' in b) ? 'panel' : asKnob(b) ? 'knobs' : 'toggle' in b ? 'switches' : null;
+    const last = out[out.length - 1];
+    if (kind && last?.[kind]) last.blocks.push(b);
+    else out.push({ ...(kind ? { [kind]: true as const } : {}), from: i, blocks: [b] });
+  });
+  return out;
+}
+
+function Blocks({ ctx, blocks, at, top = false }: { ctx: Ctx; blocks: readonly Block[]; at: string; top?: boolean }) {
+  // the view's titled panels are numbered, where there's more than one
+  const titled = top ? blocks.filter((b) => 'group' in b && b.title) : [];
+  return inTurn(blocks, top).map((run) => {
+    // (each block's place in the view is its own, however it's drawn: what plays is known by it)
+    const of = (i: number) => `${at}${run.from + i}`;
+    if (run.panel)
+      return (
+        <Panel key={run.from} blocks={run.blocks}>
+          <Blocks ctx={ctx} blocks={run.blocks} at={`${at}${run.from}~`} />
+        </Panel>
+      );
+    const drawn = run.blocks.map((b, i) => (
+      <BlockView
+        key={of(i)}
+        ctx={ctx}
+        block={b}
+        at={of(i)}
+        number={titled.length > 1 ? titled.indexOf(b) + 1 || undefined : undefined}
+      />
+    ));
+    return run.knobs ? (
+      <div key={run.from} className="v-knobs">
+        {drawn}
+      </div>
+    ) : run.switches ? (
+      <div key={run.from} className="v-row buttons switches">
+        {drawn}
+      </div>
+    ) : (
+      drawn
+    );
+  });
+}
+
+function BlockView({ ctx, block: b, at, number }: { ctx: Ctx; block: Block; at: string; number?: number }) {
   if ('text' in b) return <div className={`v-text${b.quiet ? ' quiet' : ''}`}>{b.text}</div>;
   if ('row' in b)
     return (
       // (a row of only buttons and toggles goes into even columns when it doesn't fit on one line)
-      <div className={`v-row${b.row.every((c) => 'button' in c || 'toggle' in c) ? ' buttons' : ''}`}>
+      <div
+        className={`v-row${b.row.every((c) => 'button' in c || 'toggle' in c) ? ' buttons' : b.row.every(asKnob) ? ' v-knobs' : ''}`}
+      >
         {b.row.map((c, i) => (
           <BlockView key={i} ctx={ctx} block={c} at={`${at}.${i}`} />
         ))}
@@ -619,12 +795,9 @@ function BlockView({ ctx, block: b, at }: { ctx: Ctx; block: Block; at: string }
     );
   if ('group' in b)
     return (
-      <div className="v-group">
-        {b.title && <div className="v-title">{b.title}</div>}
-        {b.group.map((c, i) => (
-          <BlockView key={i} ctx={ctx} block={c} at={`${at}.${i}`} />
-        ))}
-      </div>
+      <Panel blocks={b.group} title={b.title} number={number}>
+        <Blocks ctx={ctx} blocks={b.group} at={`${at}.`} />
+      </Panel>
     );
   if ('list' in b) return <ListView ctx={ctx} items={b.list} at={at} />;
   if ('table' in b)
@@ -635,7 +808,10 @@ function BlockView({ ctx, block: b, at }: { ctx: Ctx; block: Block; at: string }
             <thead>
               <tr>
                 {b.table.head.map((h, i) => (
-                  <th key={i}>{h}</th>
+                  // (over numbers, a heading stands as they do)
+                  <th key={i} className={b.table.rows.every((r) => typeof r[i] === 'number') ? 'num' : undefined}>
+                    {h}
+                  </th>
                 ))}
               </tr>
             </thead>
@@ -656,7 +832,10 @@ function BlockView({ ctx, block: b, at }: { ctx: Ctx; block: Block; at: string }
     );
   if ('button' in b) return <ActionButton ctx={ctx} label={b.button} action={b.do} at={at} />;
   if ('choice' in b) return <Choice ctx={ctx} options={b.choice} at={at} />;
-  if ('slider' in b) return <Slider b={b.slider} label={b.label} min={b.min} max={b.max} />;
+  if ('slider' in b) {
+    const Setting = asKnob(b) ? KnobSetting : Slider;
+    return <Setting b={b.slider} label={b.label} min={b.min} max={b.max} />;
+  }
   if ('toggle' in b) return <Toggle ctx={ctx} b={b.toggle} label={b.label} />;
   if ('chart' in b)
     return <Chart ctx={ctx} points={b.chart} kind={b.kind} unit={b.unit} min={b.min} max={b.max} ref={b.ref} />;
@@ -664,6 +843,9 @@ function BlockView({ ctx, block: b, at }: { ctx: Ctx; block: Block; at: string }
   if ('wave' in b) return <SpanView ctx={ctx} span={b.wave} wave />;
   return null;
 }
+
+/** What the view's knobs are drawn as: a plugin's metal ones. */
+const METAL = { skin: 'studio', knob: 'metal' as const };
 
 /** A reply's view, under its sentence. Nothing when it doesn't pass the check. */
 export function AgentView({ view, job, busy }: { view: View; job: string; busy: boolean }) {
@@ -675,9 +857,9 @@ export function AgentView({ view, job, busy }: { view: View; job: string; busy: 
   const ctx: Ctx = { view, job, busy, say: setWhy };
   return (
     <div className="agent-view" ref={root}>
-      {checked.blocks.map((b, i) => (
-        <BlockView key={i} ctx={ctx} block={b} at={String(i)} />
-      ))}
+      <PanelContext.Provider value={METAL}>
+        <Blocks ctx={ctx} blocks={checked.blocks} at="" top />
+      </PanelContext.Provider>
       {why && (
         <div className="v-why" role="status">
           {why}

@@ -11,12 +11,16 @@ import {
   choiceOf,
   chooserFor,
   chooserNote,
+  findModels,
+  leftBeside,
   leftOf,
+  modelListed,
   movedLine,
   offers,
   ownChoiceText,
   runsLine,
   runsNow,
+  runsPick,
   toPick,
 } from '../src/ui/agent-chooser.ts';
 
@@ -691,5 +695,103 @@ describe('the chooser on a plan or a key', () => {
     expect(o.ready.find((r) => r.h.id === 'claude')).toMatchObject({ auth: 'plan', can: { plan: true, key: false } });
     expect(o.selected).toBe('claude');
     expect(o.notes).toContain('Claude Code’s API key has reached its spending limit');
+  });
+});
+
+describe('the picker in the field', () => {
+  const pickOf = (h: HarnessInfo, over: Partial<AgentSettings> = {}, last: Parameters<typeof runsPick>[2] = null) => {
+    const s = settings([h], { harness: h.id, model: h.models?.[0] ?? '', effort: 'high', ...over });
+    const r = runsNow(told(s), P) as NonNullable<ReturnType<typeof runsNow>>;
+    return runsPick(r, clock, last, s.usage?.keys);
+  };
+  const used = (share: number) => claude({ limits: { at: NOW - 60_000, groups: [{ windows: [week(share)] }] } });
+
+  it('says the model and effort, its border what’s left: plain from half, then under half, then a fifth or less', () => {
+    expect(pickOf(used(0.37))).toMatchObject({ label: 'Opus · High', short: 'Opus', tone: 'plain', stop: null });
+    expect(pickOf(used(0.5)).tone).toBe('plain');
+    // (as the percentage is said: 49.6% is “50% left”)
+    expect(pickOf(used(0.504)).tone).toBe('plain');
+    expect(pickOf(used(0.51)).tone).toBe('half');
+    expect(pickOf(used(0.79)).tone).toBe('half');
+    expect(pickOf(used(0.8))).toMatchObject({ tone: 'low', stop: null });
+    // the border is never the only sign
+    expect(pickOf(used(0.8)).title).toBe('Claude Code · Opus · high · 20% left');
+  });
+
+  it('goes by the tightest limit', () => {
+    const both = claude({ limits: { at: NOW - 60_000, groups: [{ windows: [week(0.1), five(0.7)] }] } });
+    expect(pickOf(both).tone).toBe('half');
+  });
+
+  it('says so in words when it’s used up, or the host has no such harness', () => {
+    expect(pickOf(used(1))).toMatchObject({ tone: 'low', stop: 'Used up' });
+    const gone = runsNow(told(settings([codex()])), P) as NonNullable<ReturnType<typeof runsNow>>;
+    expect(runsPick(gone, clock)).toMatchObject({ label: 'Opus · High', tone: 'low', stop: 'Not on the host now' });
+  });
+
+  it('on an API key says API and has no share to show, until the key is out of credit', () => {
+    const h = used(0.95);
+    const key = { ...h, key: { ends: 'Qx4F' } } as HarnessInfo;
+    const on = { auths: { claude: 'key' } } as Partial<AgentSettings>;
+    expect(pickOf(key, on)).toMatchObject({ label: 'Opus · High · API', tone: 'plain', stop: null });
+    const out = { failed: true, harness: 'claude', model: 'opus', auth: 'key', stop: { why: 'usage' } } as Parameters<
+      typeof runsPick
+    >[2];
+    expect(pickOf(key, on, out)).toMatchObject({ tone: 'low', stop: 'Out of credit' });
+  });
+
+  it('takes apart a model’s name that carries its effort', () => {
+    const one = (model: string) => pickOf(cursor({ models: [model], modelEfforts: { [model]: [] } }), { effort: '' });
+    expect(one('claude-opus-9-1-medium')).toMatchObject({ label: 'Opus 9.1 · Medium', short: 'Opus 9.1' });
+    expect(one('claude-opus-9-1-high-fast').label).toBe('Opus 9.1 Fast · High');
+    expect(one('grok-9.7-xhigh').label).toBe('Grok-9.7 · Xhigh');
+    // the title keeps the name as the harness has it
+    expect(one('claude-opus-9-1-medium').title).toBe('Cursor · Claude-opus-9-1-medium');
+  });
+
+  it('lists and finds such models as they’re said, or as the harness names them', () => {
+    const names = ['claude-opus-9-1-medium', 'claude-opus-9-5-medium', 'claude-opus-9-1-high-fast', 'grok-9.7-low'];
+    const h = cursor({ models: names, modelEfforts: Object.fromEntries(names.map((n) => [n, []])) });
+    const all = names.map((value) => ({ value, label: modelListed(h, { value, label: value }) }));
+    expect(all.map((m) => m.label)).toEqual([
+      'Opus 9.1 · Medium',
+      'Opus 9.5 · Medium',
+      'Opus 9.1 Fast · High',
+      'Grok-9.7 · Low',
+    ]);
+    const find = (typed: string) => findModels(all, typed).map((m) => m.value);
+    expect(find('opus 9.1')).toEqual([names[0], names[2]]);
+    expect(find('claude-opus-9-1-med')).toEqual([names[0]]);
+    expect(find('opus 9.1 fast')).toEqual([names[2]]);
+    expect(find('grok')).toEqual([names[3]]);
+    expect(find('')).toEqual(names);
+    expect(find('nothing')).toEqual([]);
+  });
+
+  it('is plain for a harness that doesn’t say what’s left', () => {
+    expect(pickOf(cursor(), { effort: '' })).toMatchObject({ label: 'Auto', tone: 'plain', stop: null });
+  });
+
+  it('says what’s left beside the other harnesses in its menu', () => {
+    const o = offers(told(settings([claude(), codex(), cursor()])), P, null, clock);
+    expect(o.ready.map((r) => [r.h.id, leftBeside(r, clock)])).toEqual([
+      ['claude', '63% left'],
+      ['codex', '63% left'],
+      ['cursor', null],
+    ]);
+  });
+});
+
+describe('whose model it is', () => {
+  it('goes by the model’s name, and by the harness where that doesn’t say', async () => {
+    const { companyOf } = await import('../src/ui/CompanyMark.tsx');
+    expect(companyOf('claude', 'opus')).toBe('anthropic');
+    expect(companyOf('codex', 'gpt-6.1-sol')).toBe('openai');
+    expect(companyOf('antigravity', 'gemini-4-neon')).toBe('google');
+    // one harness runs another company's model
+    expect(companyOf('antigravity', 'claude-opus-5.5')).toBe('anthropic');
+    expect(companyOf('cursor', 'grok-5-fast')).toBe('xai');
+    expect(companyOf('cursor', 'auto')).toBe('cursor');
+    expect(companyOf('antigravity', '')).toBe('google');
   });
 });

@@ -4,6 +4,7 @@
  * at most the button it needs), a permission's one button (with a screenshot or a photo shown before
  * it leaves), and a brief for the user's own harness with the lines to read twice marked.
  */
+import { Check, Copy } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import {
   bounceSong,
@@ -38,6 +39,7 @@ import { installs, useInstalls } from '../audio/installs.ts';
 import { MoveButton } from './AgentChooser.tsx';
 import { AgentView } from './AgentView.tsx';
 import { atClock, startsAgain } from './harness-usage.ts';
+import { saidAt, saidAtFull } from './said-at.ts';
 
 /** What a bounce couldn't play as the song is, for the agent's answer ("": nothing). */
 const butWords = (warnings: readonly string[] | undefined) => (warnings?.length ? `. But: ${warnings.join('; ')}` : '');
@@ -299,6 +301,36 @@ export function CopyBrief({ text }: { text: string }) {
 }
 
 /**
+ * A message's own copy button (a finger held on its words selects them, to copy a part). Not on a page
+ * served over plain http on the network, which may not write to the clipboard.
+ */
+function CopyWords({ text, what }: { text: string; what: string }) {
+  const [done, setDone] = useState(false);
+  useEffect(() => {
+    if (!done) return;
+    const t = window.setTimeout(() => setDone(false), 1500);
+    return () => window.clearTimeout(t);
+  }, [done]);
+  if (typeof navigator === 'undefined' || !navigator.clipboard) return null;
+  return (
+    <button
+      type="button"
+      className="copy-words"
+      title={done ? 'Copied' : `Copy ${what}`}
+      aria-label={done ? 'Copied' : `Copy ${what}`}
+      onClick={() =>
+        void navigator.clipboard.writeText(text).then(
+          () => setDone(true),
+          () => undefined,
+        )
+      }
+    >
+      {done ? <Check aria-hidden="true" /> : <Copy aria-hidden="true" />}
+    </button>
+  );
+}
+
+/**
  * An exchange: the request, then the work going on or the reply, what the reply shows under it, then
  * its buttons (one that failed: Try again where that may help, Carry on at the time its harness's
  * limit starts again, and Continue with… where another harness is ready). `elapsed` (the page's) shows how long it has been working, beside its line.
@@ -310,6 +342,7 @@ export function TalkBody({
   elapsed = false,
   last = false,
   choosing = false,
+  stopInField = false,
 }: {
   ex: Exchange;
   project: string;
@@ -319,6 +352,8 @@ export function TalkBody({
   last?: boolean;
   /** The page's chooser is open under it: it has the buttons a failure would. */
   choosing?: boolean;
+  /** Stop is beside Send in the field (the page's box), not on the working line. */
+  stopInField?: boolean;
 }) {
   const job = ex.job;
   // (what a failure that won't pass by itself needs, and Try again when it might)
@@ -363,7 +398,15 @@ export function TalkBody({
   ].filter(Boolean);
   return (
     <>
-      <div className="you">{ex.request}</div>
+      <div className="you">
+        {ex.request}
+        <span className="said-at">
+          <time dateTime={new Date(ex.at).toISOString()} title={`Asked ${saidAtFull(ex.at, { now })}`}>
+            {saidAt(ex.at, { now })}
+          </time>
+          <CopyWords text={ex.request} what="your request" />
+        </span>
+      </div>
       {ex.working ? (
         <div className="status">
           <span className="ring" aria-hidden="true" />
@@ -376,14 +419,19 @@ export function TalkBody({
               Done
             </button>
           )}
-          {job && (
+          {job && !stopInField && (
             <button type="button" className="btn ghost small" onClick={() => void stopJob(job).catch(() => undefined)}>
               Stop
             </button>
           )}
         </div>
       ) : (
-        ex.reply && <div className="reply">{ex.reply}</div>
+        ex.reply && (
+          <div className="reply">
+            {ex.reply}
+            <CopyWords text={ex.reply} what="the reply" />
+          </div>
+        )
       )}
       {/* (a request turned down before it ran has the host's own words as its reply) */}
       {!ex.working && after?.say && job && <div className="reply-after">{after.say}</div>}

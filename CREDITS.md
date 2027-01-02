@@ -80,6 +80,14 @@ The studio's fonts are [Inter](https://rsms.me/inter/) and [JetBrains Mono](http
   - [Silero VAD](https://github.com/snakers4/silero-vad) v5 (MIT, © Silero Team), which finds the speech
     in a recording.
 
+## Company marks
+
+The marks of Claude (Anthropic), OpenAI, Google, xAI and Cursor in the agent's model picker
+(`apps/web/src/ui/CompanyMark.tsx`) belong to those companies. They only show whose model is in use,
+aren't under HO[LO] Desk's license, and don't mean that any of them endorses it. The drawings of
+Claude's and Cursor's come from [Simple Icons](https://github.com/simple-icons/simple-icons) (CC0),
+OpenAI's and xAI's from [Lobe Icons](https://github.com/lobehub/lobe-icons) (MIT, © LobeHub).
+
 ## Thanks
 
 - [T3 Code](https://github.com/pingdotgg/t3code) by T3 Tools (MIT), a desktop home for coding

@@ -427,6 +427,40 @@ describe('a request that waits', () => {
     expect(runs(w.run)[1]?.prompt).toContain('## The request\nTwo, but quieter');
   });
 
+  it('moves a place sooner or later, for any allowed device, and starts in that order', async () => {
+    const w = await world();
+    const phone = await w.t.admit(w.token);
+    await send(w, 'One');
+    const ids: string[] = [];
+    for (const text of ['Two', 'Three', 'Four']) ids.push(((await send(w, text)).json() as { queued: string }).queued);
+    const move = (id: string, by: unknown, token = w.token) =>
+      w.t.app.inject({
+        method: 'POST',
+        url: `/api/agent/queue/${id}/move`,
+        headers: auth(token),
+        payload: { by },
+      });
+    const [two, , four] = ids as [string, string, string];
+    expect((await move(four, -1)).json()).toEqual({ ok: true });
+    expect(await queued(w)).toEqual(['Two', 'Four', 'Three']);
+    expect((await move(two, 1, phone.token)).statusCode).toBe(200);
+    expect(await queued(w)).toEqual(['Four', 'Two', 'Three']);
+    // at the end it's moved toward it stays; one sent after goes last
+    expect((await move(four, -1)).statusCode).toBe(200);
+    await send(w, 'Five');
+    expect(await queued(w)).toEqual(['Four', 'Two', 'Three', 'Five']);
+    for (const by of [0, 2, '1', undefined]) expect((await move(four, by)).statusCode).toBe(400);
+    expect((await move('agq_00000000dead', 1)).statusCode).toBe(404);
+    for (const text of ['Four', 'Two', 'Three', 'Five']) {
+      const n = runs(w.run).length;
+      await end(w);
+      await waitFor(() => runs(w.run).length === n + 1);
+      expect(runs(w.run).at(-1)?.prompt).toContain(`## The request\n${text}`);
+      // (one that has started isn't among those that wait)
+      if (text === 'Four') expect((await move(four, 1)).statusCode).toBe(404);
+    }
+  });
+
   it('is kept across a restart of HO[LO], held until Send', async () => {
     const w = await world();
     await send(w, 'One');

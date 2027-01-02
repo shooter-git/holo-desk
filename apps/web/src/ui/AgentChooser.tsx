@@ -1,5 +1,5 @@
 /**
- * On the agent's page: the line in its header that says what the song's conversation runs with and
+ * On the agent's page: the line in its header (a phone on its side; elsewhere the field's picker, ui/AgentRuns.tsx) that says what the song's conversation runs with and
  * what's left of that account's usage, and the chooser it opens ("Continue this conversation with"):
  * the harnesses that are ready as buttons, the model and effort to run the one picked with, and
  * Continue. Under a request that failed, Continue carries that request on with what's picked;
@@ -37,7 +37,7 @@ import { takesKey } from './harness-keys.ts';
 import { choices, effortsFor, runsWith, shown } from './harness-row.ts';
 
 /** A model's name as a harness takes it (as Settings › Agent checks what's typed). */
-const MODEL = /^[A-Za-z0-9][\w.:\-[\]=]{0,79}$/;
+export const MODEL = /^[A-Za-z0-9][\w.:\-[\]=]{0,79}$/;
 
 /**
  * The header's line. A press opens the chooser under the conversation (and puts it away again); not
@@ -46,15 +46,7 @@ const MODEL = /^[A-Za-z0-9][\w.:\-[\]=]{0,79}$/;
  */
 export function RunsLine({ project, busy }: { project: string; busy: boolean }) {
   const a = useAgent((s) => s);
-  const known = a.settings !== null;
-  // what the host has of its harnesses, when this page hasn't heard yet
-  useEffect(() => {
-    if (!known) void loadSettings().catch(() => undefined);
-  }, [known]);
-  // and their limits read again if that was a while ago (the host sees to how often), as the page opens
-  useEffect(() => {
-    void lookAtHarnesses().catch(() => undefined);
-  }, []);
+  useHarnessesKnown();
   const runs = runsNow(a, project);
   if (!runs) return null;
   const line = runsLine(runs, { now: serverNow() }, conversation(a, project).at(-1) ?? null, a.settings?.usage?.keys);
@@ -79,6 +71,19 @@ export function RunsLine({ project, busy }: { project: string; busy: boolean }) 
   );
 }
 
+/** What the host has of its harnesses and their limits, asked for as the page opens. */
+export function useHarnessesKnown(): void {
+  const known = useAgent((s) => s.settings !== null);
+  // what the host has of its harnesses, when this page hasn't heard yet
+  useEffect(() => {
+    if (!known) void loadSettings().catch(() => undefined);
+  }, [known]);
+  // and their limits read again if that was a while ago (the host sees to how often), as the page opens
+  useEffect(() => {
+    void lookAtHarnesses().catch(() => undefined);
+  }, []);
+}
+
 /** "Continue with…" under a failed reply, where there's something to continue with. */
 export function MoveButton({ ex, project }: { ex: Exchange; project: string }) {
   const a = useAgent((s) => s);
@@ -91,7 +96,7 @@ export function MoveButton({ ex, project }: { ex: Exchange; project: string }) {
 }
 
 /** A menu's empty choice, short enough for half a phone's width: "Medium (default)", or what it is when the harness doesn't say. */
-const byDefault = (value: string | null | undefined, unknown: string) =>
+export const byDefault = (value: string | null | undefined, unknown: string) =>
   value ? `${shown(value)} (default)` : unknown;
 
 /** The model and effort the picked harness runs with: its own lists, its defaults named where it says them. */

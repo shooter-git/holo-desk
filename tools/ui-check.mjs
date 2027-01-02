@@ -523,6 +523,8 @@ function problems() {
       if (top.closest('.preset-key.sharp') && el.closest('.preset-key')) continue;
       // (an open menu is over everything on purpose, a dialog included: Songs' menu of a song)
       if (top.closest('.menu, .menu-backdrop') && !el.closest('.menu')) continue;
+      // (and the picker's, in the agent's page's field, its scrim on a phone too)
+      if (top.closest('.runs-menu, .runs-scrim') && !el.closest('.runs-menu')) continue;
       // (so is a button's own panel, the Cycle's or the metronome's)
       if (top.closest('.metro-menu') && !el.closest('.metro-menu')) continue;
       // (the splitter under the tracks answers a little past its edge, so the foot of the row that
@@ -646,7 +648,9 @@ async function workingFits() {
   const page = (status.closest('.talk-page') ?? status.closest('.bar')).getBoundingClientRect();
   const line = status.querySelector('.bar-line');
   const time = status.querySelector('.talk-time');
-  const stop = [...status.querySelectorAll('button')].find((b) => b.textContent.trim() === 'Stop');
+  // (the field as a box has Stop beside Send; elsewhere it's on the line)
+  const inField = document.querySelector('.talk-page .field.boxed .field-stop');
+  const stop = inField ?? [...status.querySelectorAll('button')].find((b) => b.textContent.trim() === 'Stop');
   const out = [];
   if (!line || !stop) return ['the working line or Stop is missing'];
   if (document.querySelector('.talk-page')) {
@@ -657,7 +661,11 @@ async function workingFits() {
     await new Promise((ok) => setTimeout(ok, 1300));
     if (time?.textContent === said) out.push(`the time it has worked stays at “${said}”`);
   }
-  const parts = [line, time, stop].filter(Boolean).map((e) => e.getBoundingClientRect());
+  if (inField) {
+    const r = inField.getBoundingClientRect();
+    if (r.left < page.left - 1 || r.right > page.right + 1 || r.width < 28) out.push('the field’s Stop isn’t whole');
+  }
+  const parts = [line, time, inField ? null : stop].filter(Boolean).map((e) => e.getBoundingClientRect());
   for (const r of parts)
     if (r.left < page.left - 1 || r.right > page.right + 1) out.push('a part of it is outside the page');
   for (let i = 1; i < parts.length; i++)
@@ -1769,6 +1777,13 @@ function threadRoom() {
   const scrolls = thread.scrollHeight > thread.clientHeight + 1;
   const over = body.getBoundingClientRect().top - thread.getBoundingClientRect().top;
   if (!scrolls && over > 1) out.push(`${Math.round(over)} px is left blank over the conversation`);
+  // when each was asked, and its copy button, inside its bubble and clear of what's under it
+  for (const at of thread.querySelectorAll('.talk > .you .said-at')) {
+    const a = at.getBoundingClientRect();
+    const b = at.closest('.you').getBoundingClientRect();
+    if (a.width && (a.bottom > b.bottom || a.top < b.top || a.right > b.right || a.left < b.left))
+      out.push(`“${at.textContent.trim()}” is outside its bubble`);
+  }
   const roomy = thread.querySelectorAll('.talk-row[data-roomy]').length;
   if (roomy && scrolls) out.push(`${roomy} earlier turn(s) opened out, and the conversation no longer fits the page`);
   for (const row of thread.querySelectorAll('.talk-turn.open > .talk-row[data-roomy]'))
@@ -1844,15 +1859,45 @@ function scanOffered() {
 function runsFit() {
   const out = [];
   const page = document.querySelector('.talk-page');
-  const line = page?.querySelector('.talk-runs');
+  const line = page?.querySelector('.runs-pick, .talk-runs');
   if (!page || !line) return ['the page doesn’t say what the conversation runs with'];
   const box = page.getBoundingClientRect();
   const r = line.getBoundingClientRect();
-  const words = line.textContent.trim();
+  const picker = line.classList.contains('runs-pick');
+  const words = picker ? line.title : line.textContent.trim();
   if (!/^(This song: )?Antigravity · Gemini-4-neon · high · (\d+% left|Used up, resets .+)$/.test(words))
     out.push(`the page’s line says “${words}”`);
   if (r.left < box.left - 1 || r.right > box.right + 1) out.push('the page’s line runs past the page');
   if (line.scrollWidth > line.clientWidth + 1) out.push('the page’s line is cut off');
+  if (picker) {
+    if (!['plain', 'half', 'low'].includes(line.dataset.tone))
+      out.push(`the picker’s border is “${line.dataset.tone}”`);
+    const field = line.closest('.field').getBoundingClientRect();
+    if (r.left < field.left || r.right > field.right) out.push('the picker runs past the field');
+    // (a long model's name may end in …, with enough of it to tell; its effort is whole)
+    // every button of the box is inside it
+    for (const el of line.closest('.field').querySelectorAll('button')) {
+      const b = el.getBoundingClientRect();
+      if (b.width && (b.left < field.left || b.right > field.right || b.top < field.top || b.bottom > field.bottom))
+        out.push(`the field’s “${el.getAttribute('aria-label')}” is outside it`);
+    }
+    const model = line.querySelector('.runs-model');
+    // (a phone of an ordinary width, a tablet and a desktop have room for the sample's whole name)
+    if (innerWidth >= 375 && model && model.scrollWidth > model.clientWidth + 1)
+      out.push('the picker’s model is cut short');
+    const rest = line.querySelector('.runs-rest');
+    if (!model || (model.scrollWidth > model.clientWidth + 1 && model.clientWidth < 40))
+      out.push('the picker’s model has no room');
+    if (!line.querySelector('.company-mark')?.getBoundingClientRect().width)
+      out.push('the picker has no company’s mark');
+    // the words have a line of their own, over the buttons
+    const text = line.closest('.field').querySelector('textarea').getBoundingClientRect();
+    if (text.bottom > r.top + 1 || text.width < field.width * 0.85) out.push('the words have no line of their own');
+    {
+      const e = rest?.getBoundingClientRect();
+      if (!e?.width || e.right > r.right) out.push('the picker’s effort is cut off');
+    }
+  }
   for (const moved of page.querySelectorAll('.talk-moved')) {
     const m = moved.getBoundingClientRect();
     if (!/^Continued with /.test(moved.textContent)) out.push(`a changed-hands line says “${moved.textContent}”`);
@@ -1918,6 +1963,40 @@ function chooserFromLine() {
   if (go.join(', ') !== 'Not now, Use for this song') out.push(`the chooser ends with ${go.join(', ')}`);
   if (document.querySelector('.talk-runs')?.getAttribute('aria-expanded') !== 'true')
     out.push('the page’s line doesn’t say the chooser is open');
+  return out;
+}
+
+/**
+ * The picker's menu: over the field (a phone's, a sheet from the foot of the screen), inside the window,
+ * every row and button whole and big enough for a finger, one model and one effort picked, the other
+ * harnesses, and As in Settings, which the song follows.
+ */
+function runsMenuFits() {
+  const menu = document.querySelector('.runs-menu');
+  if (!menu) return ['the picker’s menu isn’t open'];
+  const out = [];
+  const box = menu.getBoundingClientRect();
+  if (box.left < -1 || box.top < -1 || box.right > innerWidth + 1 || box.bottom > innerHeight + 1)
+    out.push('the picker’s menu is partly off the screen');
+  const top = document.elementFromPoint(box.left + box.width / 2, box.top + 12);
+  if (!top || !menu.contains(top)) out.push(`the picker’s menu is under ${top?.className ?? 'something'}`);
+  const field = document.querySelector('.talk-page .field').getBoundingClientRect();
+  if (!menu.classList.contains('sheet') && box.bottom > field.top + 1) out.push('the picker’s menu is over the field');
+  const finger = matchMedia('(pointer: coarse)').matches;
+  for (const el of menu.querySelectorAll('button')) {
+    const r = el.getBoundingClientRect();
+    const what = `the menu’s “${el.textContent.trim().slice(0, 30)}”`;
+    if (r.left < box.left || r.right > box.right) out.push(`${what} runs past it`);
+    if (el.scrollWidth > el.clientWidth + 1) out.push(`${what} is cut off`);
+    if (finger && r.height < 36) out.push(`${what} is ${Math.round(r.height)}px tall`);
+  }
+  for (const name of ['Model', 'Effort'])
+    if (menu.querySelectorAll(`[aria-label="${name}"] [aria-checked="true"]`).length !== 1)
+      out.push(`the menu doesn’t have one ${name} picked`);
+  const settings = [...menu.querySelectorAll('.runs-row')].at(-1);
+  if (!settings?.textContent.startsWith('As in Settings')) out.push('the menu doesn’t end with As in Settings');
+  if (settings?.getAttribute('aria-checked') !== 'true')
+    out.push('As in Settings isn’t ticked, though the song follows it');
   return out;
 }
 
@@ -2016,6 +2095,7 @@ const CHECKS = {
   queueFits,
   waitOffered,
   chooserFromLine,
+  runsMenuFits,
   chooserFits,
   scanOver,
   scanOffered,
@@ -2938,7 +3018,14 @@ function agentViews(page, layout, finger, running) {
       ]
     : [['No tray', read, null, ['noTray']]];
   return running
-    ? [[`${where}: working turn`, open, shut, [...checks, 'workingFits', 'threadRoom', 'queueFits']]]
+    ? [
+        [
+          `${where}: working turn`,
+          open,
+          shut,
+          [...checks, 'workingFits', 'threadRoom', 'queueFits', ...(layout === 'phone-landscape' ? [] : ['runsFit'])],
+        ],
+      ]
     : [
         settings,
         playbook,
@@ -2950,17 +3037,42 @@ function agentViews(page, layout, finger, running) {
         voice,
         voiceKey,
         [`${where} with a thread`, open, shut, [...checks, 'viewFits', 'fitsOnce', 'threadRoom', 'runsFit']],
-        // the chooser, from the page's line
-        [
-          `${where}: the chooser, from its line`,
-          async () => {
-            await open();
-            await press(page.locator('.talk-runs'));
-            await page.locator('.talk-choose .btn.primary').waitFor();
-          },
-          shut,
-          [...checks, 'chooserFromLine'],
-        ],
+        // the picker's menu; on a phone on its side, the chooser from the page's line
+        ...(layout === 'phone-landscape'
+          ? []
+          : [
+              [
+                `${where}: the picker’s menu`,
+                async () => {
+                  await open();
+                  await press(page.locator('.runs-pick'));
+                  await page.locator('.runs-menu').waitFor();
+                  await page.waitForTimeout(250);
+                },
+                async () => {
+                  await page.keyboard.press('Escape');
+                  if (!(await page.locator('.talk-page').count()))
+                    throw new Error('Escape closed the page, not the menu');
+                  await page.locator('.runs-menu').waitFor({ state: 'detached' });
+                  await shut();
+                },
+                ['runsMenuFits'],
+              ],
+            ]),
+        ...(layout !== 'phone-landscape'
+          ? []
+          : [
+              [
+                `${where}: the chooser, from its line`,
+                async () => {
+                  await open();
+                  await press(page.locator('.talk-runs'));
+                  await page.locator('.talk-choose .btn.primary').waitFor();
+                },
+                shut,
+                [...checks, 'chooserFromLine'],
+              ],
+            ]),
         // a desktop's dock, typed in (the commands it finds, over its field) and with a plugin's window opened
         ...(layout === 'desktop' ? commands(page, layout, press, true).slice(1) : []),
         // an earlier turn opened: its view drawn

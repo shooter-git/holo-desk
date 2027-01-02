@@ -407,9 +407,9 @@ says what its account has left and what the requests through HO[LO] used:
 - A harness that isn't installed says only that; one signed out says so, and opened, only what was
   counted.
 
-Outside Settings › Agent, one place says anything of it: the line under the agent's page's header
-(below, "The page"), with what's left for the model the song's conversation runs with. No bar, badge
-or notice elsewhere in the studio.
+Outside Settings › Agent, one place says anything of it: the picker in the agent's page's field, or on a
+phone on its side the line under the page's header (below, "The page"), with what's left for the model the
+song's conversation runs with. No bar, badge or notice elsewhere in the studio.
 
 **Model and Effort** list the harness's own names, with no line under them unless one saved is no
 longer offered. Such a model or effort stays selected, labeled "(no longer offered)", with a line saying
@@ -437,7 +437,7 @@ the desktop. A song can have its own instead (below, "A song's own choice"). A r
 
 ### Usage
 
-Two things, shown in Settings › Agent (above; what's left also in the line under the page's header),
+Two things, shown in Settings › Agent (above; what's left also in the picker in the page's field),
 both as the vendors and their harnesses
 report them: HO[LO] works nothing out, and asks no vendor anything itself. docs/agent-harnesses.md,
 "Limits and usage", says where each harness's come from.
@@ -1490,8 +1490,8 @@ it on the page. That choice is the song's alone: the other songs go on following
   the conversation so far, as a harness that takes a conversation over is (`Threads.billed`).
 
 **The chooser** (`Chooser` in apps/web/src/ui/AgentChooser.tsx; its rules in `offers`,
-ui/agent-chooser.ts) opens under the conversation from the line under the page's header, from Continue
-with… under a failed reply, and from the bar's command "Continue this conversation with…":
+ui/agent-chooser.ts) opens under the conversation from Continue
+with… under a failed reply, on a phone on its side from the line under the page's header, and from the bar's command "Continue this conversation with…":
 
 - **The harnesses that are ready, as buttons**: found, limited to HO[LO]'s tools, nothing under way on
   them (an update), and either on its plan (signed in, and not out of usage with every model: a limit
@@ -1525,6 +1525,25 @@ with… under a failed reply, and from the bar's command "Continue this conversa
 - Otherwise the button is **Use for this song**: nothing runs, and the song's next request does with
   it. That's also the chooser under a failed request nothing can carry on (its only harness ran out),
   so what the song runs with can still be changed (`chooserFor`).
+
+**The picker** (`RunsPicker` and `RunsMenu` in apps/web/src/ui/AgentRuns.tsx; its words in `runsPick`,
+ui/agent-chooser.ts) is the quick way, in the page's field: a button with the mark of the company behind the model
+(`CompanyMark.tsx`), the model and the effort ("Opus ·
+Medium", with "· API" on a key), and the menu it opens over the field (a sheet from the foot of a phone held
+upright, in the keyboard's place).
+
+- **Its border says what's left** of the tightest limit the model counts against: plain at half or more,
+  yellow under half, red at a fifth or less. An API key has no such share and a harness that doesn't report
+  one says nothing, so both stay plain. What stops it is red and said in words beside the model ("Used up",
+  "Out of credit", "Key refused", "Not on the host now"). The colour is never the only sign: the button's
+  title is the whole line ("Claude Code · Opus · medium · 20% left"), and the menu's head says it too.
+- **The menu** has the harness's models (a field to type one in, where it lists none; one to find a model by
+  its name, where it lists more than a dozen), its efforts, Plan or
+  API key for a harness with a key, the other harnesses that are ready with what each has left, why the
+  rest aren't offered, and As in Settings. It offers what the chooser does (`offers`) and sends the same
+  choice (`setChoice`), at once: one at a time, in the order picked. A harness with no defaults is sent once
+  both its model and its effort are chosen. Choosing the effort that's the model's default follows the default.
+- It rests while a request works on the song, as the chooser does.
 
 ## Undo grouping (studio)
 
@@ -1712,8 +1731,15 @@ button and the swipe down all bring it; a second press of the slash button puts 
   shows its request over the start of its reply, on as many lines as there's room for (to three and
   six), the turn nearest the newest first, never so many that the page would scroll
   (`apps/web/src/ui/turn-room.ts`).
+  Each request says when it was asked (`ui/said-at.ts`; the host keeps no time a reply ended), and it and its
+  reply have a button that copies them whole; words held or dragged over are selected, to copy a part.
   A request working shows its line, how long it has worked (on the host's clock, a second at a time,
-  only while it's shown) and Stop. What's typed finds commands in a list over the field, its first row
+  only while it's shown) and Stop. With the agent on, the field is a box of its own: the files going with
+  the request, the words, and under them a row with the paperclip, the picker ("A song's own choice"), the
+  mic, Stop while a request works, and Send. Send asks the agent whatever row is lit in the list; with
+  nothing found but "Ask the agent" there's no list. A phone on its side has no height for the box: its field stays one line, with what
+  the conversation runs with in a line under the header, and Stop beside the working line.
+  What's typed finds commands in a list over the field, its first row
   nearest it; the field grows with the words to six lines, Enter sends or runs the row, Shift Enter
   starts a new line. A row of the list closes the page, as the bar does.
 - **Opening and closing.** It opens at the foot of the conversation and reads it afresh (again if the

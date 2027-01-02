@@ -694,9 +694,9 @@ Settings, what's left shows in one place only: the line at the top of the agent'
 
 **Asking**
 
-Type a request and press Enter. A picture, a recording, a MIDI or MusicXML file or a text file dropped
+Type a request and press Enter, or Send. A picture, a recording, a MIDI or MusicXML file or a text file dropped
 or pasted on the bar goes with it (a picture is redrawn on your device first, without its location
-data), or picked with the paperclip at the field's end (on a phone or a tablet, from your photos, your
+data), or picked with the paperclip in the field (on a phone or a tablet, from your photos, your
 camera or your files). The reply is a sentence or two under the field, with a button when the agent needs your click:
 to install a pack, send the song to its creation or have the creation render it, bounce the song or export its stems, share
 the screen, take a photo or record from the microphone. Under the reply the agent shows what you'll want
@@ -704,7 +704,7 @@ to do next with its work, composed in the studio's own buttons, switches, slider
 original against its change, try the versions it made and keep one, set how much, or go to the bars it
 means. Nothing plays or moves until you click, unless you asked to see or hear something.
 
-**Speak it.** The mic at the field's end records a request, up to two minutes; hum or sing a melody in
+**Speak it.** The mic in the field records a request, up to two minutes; hum or sing a melody in
 the middle of it if you like ("add a vocal track to the second verse with this melody, *mm mm mm*, then
 two harmonies under it"). Stop, and the words come back in the field where the caret was, with
 `[melody 1]` where you sang, and the recording and each melody as files going with it; press a melody's
@@ -744,10 +744,13 @@ Where another harness is ready, or the one that ran out has another model that s
 reply also offers **Continue with…**: pick the harness, its
 model and its effort, and the request carries on there, told everything asked and answered in the
 conversation so far. From then on that song's conversation runs with what you picked; your other
-songs keep following Settings › Agent. One quiet line at the top of the agent's page always says what
-the open song's conversation runs with and how much of that account's usage is left ("Codex ·
-Gpt-6.1-sol · high · 63% left"); press it, or run "Continue this conversation with…" from the bar, to
-change it at any time or to go back to "As in Settings".
+songs keep following Settings › Agent.
+
+**The model and effort** the open song's conversation runs with are on a button in the field ("Opus ·
+Medium"). Press it to pick another model, effort or harness, to pay with a harness's plan or your API key,
+or to go back to "As in Settings". Its border says how much of that account's usage is left: plain at half
+or more, yellow under half, red at a fifth or less; its menu says the percentage, or on an API key what
+you've spent this month. (On a phone on its side it's a line at the top of the page.)
 
 **On a desktop**
 

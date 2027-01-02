@@ -5632,6 +5632,12 @@ button.list-item {
   border-top: 1px solid var(--line-2);
   color: var(--text);
   vertical-align: middle;
+}
+
+/* words too long for their column go onto another line, so a row's button stays in sight; numbers and
+   controls stay whole */
+.convo .v-table td.num,
+.convo .v-table td:has(> .btn, > .v-slider, > .seg) {
   white-space: nowrap;
 }
 
@@ -5640,7 +5646,7 @@ button.list-item {
   text-align: right;
 }
 
-/* a table that's wider than its place scrolls sideways: what's in its cells stays on one line */
+/* a table still wider than its place scrolls sideways */
 .convo .v-table .btn.small {
   white-space: nowrap;
 }
@@ -6806,6 +6812,532 @@ html[data-layout="desktop"] .talk-page .field textarea {
    the chips and the words fit a small phone's page together */
 .talk-page[data-retake] .field textarea {
   max-height: calc(2lh + 8px);
+}
+
+/* the page's field as a box, with the agent on (not on a phone on its side, which has no height for it):
+   the files going with the request, the words, then a row of its buttons. Its edge lights while it has
+   the keyboard */
+.talk-foot {
+  position: relative;
+  flex: none;
+}
+
+.talk-page[data-boxed] .talk-foot {
+  padding: 4px 12px 12px;
+}
+
+.talk-page .field.boxed {
+  flex-wrap: wrap;
+  gap: 0;
+  min-height: 0;
+  padding: 4px 7px 7px 13px;
+  border: 1px solid #4b5462;
+  border-radius: 12px;
+  background: rgb(0 0 0 / 0.2);
+  cursor: text;
+  transition:
+    border-color 0.12s,
+    box-shadow 0.12s;
+}
+
+.talk-page .field.boxed:focus-within {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px rgb(var(--accent-rgb) / 0.16);
+}
+
+.talk-page .field.boxed textarea {
+  flex: 1 0 100%;
+  min-width: 0;
+  max-height: calc(6lh + 14px);
+  padding: 7px 6px 7px 0;
+}
+
+.talk-page .field.boxed .field-chips {
+  padding: 6px 0 2px;
+}
+
+.talk-page .field.boxed.voice {
+  min-height: 52px;
+  padding-block: 7px;
+}
+
+.field-bar {
+  display: flex;
+  flex: 1 0 100%;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+  margin-left: -7px;
+  cursor: default;
+}
+
+html .talk-page .field.boxed .att-add {
+  align-self: center;
+  width: 38px;
+  height: 38px;
+  margin: 0;
+}
+
+html[data-layout="desktop"] .talk-page .field.boxed .att-add {
+  width: 30px;
+  height: 30px;
+}
+
+html .talk-page .field.boxed .att-mic {
+  margin-left: auto;
+}
+
+.field-bar .field-stop,
+.field-bar .field-send {
+  flex: none;
+  width: 38px;
+  min-width: 38px;
+  height: 38px;
+  margin-left: 4px;
+  border-radius: 9px;
+}
+
+html[data-layout="desktop"] .field-bar :is(.field-stop, .field-send) {
+  width: 30px;
+  min-width: 30px;
+  height: 30px;
+  border-radius: 8px;
+}
+
+.field-bar .field-stop svg {
+  width: 13px;
+  height: 13px;
+  fill: currentColor;
+}
+
+.field-bar .field-send svg {
+  width: 17px;
+  height: 17px;
+}
+
+.field-bar .field-send:disabled {
+  border-color: transparent;
+  background: var(--bg-4);
+  box-shadow: none;
+  color: var(--text-3);
+  opacity: 1;
+}
+
+/* the picker (ui/AgentRuns.tsx): what the conversation runs with, its border what's left of the
+   account's usage. The border is never the only sign: its title and its menu say how much */
+.runs-pick {
+  display: inline-flex;
+  flex: 0 1 auto;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  height: 36px;
+  margin-left: 2px;
+  padding: 0 8px 0 10px;
+  border: 1px solid var(--line-3);
+  border-radius: 9px;
+  background: none;
+  color: var(--text-2);
+  font-size: 13.5px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+html[data-layout="desktop"] .runs-pick {
+  height: 28px;
+  padding: 0 6px 0 8px;
+  border-radius: 8px;
+  font-size: 12.5px;
+}
+
+.runs-pick[data-tone="half"] {
+  border-color: #c9a13f;
+}
+
+.runs-pick[data-tone="low"] {
+  border-color: #e0555a;
+}
+
+.runs-pick:active,
+.runs-pick[aria-expanded="true"] {
+  background: var(--bg-5);
+  color: var(--text);
+}
+
+@media (hover: hover) {
+  .runs-pick:enabled:hover {
+    background: var(--bg-5);
+    color: var(--text);
+  }
+}
+
+.runs-pick:disabled {
+  color: var(--text-3);
+  cursor: default;
+}
+
+.runs-pick svg {
+  flex: none;
+  width: 13px;
+  height: 13px;
+  opacity: 0.7;
+}
+
+.company-mark {
+  flex: none;
+  width: 14px;
+  height: 14px;
+}
+
+.runs-pick .company-mark {
+  width: 14px;
+  height: 14px;
+  opacity: 1;
+}
+
+.runs-pick:disabled .company-mark {
+  opacity: 0.55;
+}
+
+.runs-model {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.runs-rest {
+  flex: none;
+  margin-left: -5px;
+  white-space: pre;
+}
+
+/* (a tablet's sheet is narrower than a phone: its buttons a little closer, so the name is whole) */
+html[data-layout="tablet"] .runs-pick {
+  gap: 4px;
+  padding: 0 4px 0 7px;
+  font-size: 12.5px;
+}
+
+html[data-layout="tablet"] .field-bar {
+  gap: 0;
+}
+
+html[data-layout="tablet"] .talk-page .field.boxed .att-add {
+  width: 34px;
+}
+
+html[data-layout="tablet"] .field-bar :is(.field-stop, .field-send) {
+  margin-left: 2px;
+}
+
+.runs-stop {
+  flex: none;
+  color: #ff8d8d;
+}
+
+/* the picker's menu: over the field, or on a phone a sheet from the foot of the screen */
+.runs-menu {
+  position: absolute;
+  right: 12px;
+  bottom: calc(100% + 2px);
+  left: 12px;
+  z-index: 2;
+  max-height: calc(var(--shown-height, 100dvh) - var(--studio-top, 0px) - 220px);
+  padding: 5px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border: 1px solid var(--line-2);
+  border-radius: 10px;
+  background: rgb(32 36 43);
+  box-shadow: var(--shadow);
+  font-size: 13px;
+  pointer-events: auto;
+  animation: rise 0.12s ease-out;
+}
+
+.runs-scrim {
+  position: absolute;
+  inset: 0;
+  background: rgb(0 0 0 / 0.45);
+  pointer-events: auto;
+}
+
+.runs-menu.sheet {
+  right: 0;
+  bottom: 0;
+  left: 0;
+  max-height: 88%;
+  padding: 10px 8px calc(14px + var(--safe-bottom));
+  border-width: 1px 0 0;
+  border-radius: 16px 16px 0 0;
+  font-size: 15px;
+}
+
+.runs-head,
+.runs-title {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 6px 9px 4px;
+  color: var(--text-2);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.runs-head span + span {
+  font-weight: 450;
+  text-align: right;
+}
+
+.runs-head .warn {
+  color: #ff8d8d;
+}
+
+.runs-menu.sheet :is(.runs-head, .runs-title) {
+  font-size: 13px;
+}
+
+/* (a harness with many models: they scroll, what's under them stays in sight) */
+.runs-models {
+  max-height: 222px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.runs-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 30px;
+  padding: 4px 9px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  text-align: left;
+  cursor: pointer;
+}
+
+@media (pointer: coarse) {
+  .runs-row {
+    min-height: 42px;
+  }
+}
+
+.runs-row:active,
+.runs-row:focus-visible {
+  outline: none;
+  background: var(--accent-fill);
+  color: white;
+}
+
+@media (hover: hover) {
+  .runs-row:hover {
+    background: var(--accent-fill);
+    color: white;
+  }
+  .runs-row:hover .hint {
+    color: rgb(255 255 255 / 0.85);
+  }
+}
+
+.runs-row:is(:active, :focus-visible) .hint {
+  color: rgb(255 255 255 / 0.85);
+}
+
+.runs-row .mark {
+  display: inline-flex;
+  flex: none;
+  width: 14px;
+}
+
+.runs-row .name {
+  flex: 0 0 auto;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
+.runs-row .hint {
+  flex: 0 1 auto;
+  min-width: 0;
+  margin-left: auto;
+  color: var(--text-3);
+  font-size: 12px;
+  text-align: right;
+}
+
+.runs-seg {
+  display: flex;
+  margin: 2px 9px 8px;
+}
+
+.runs-seg .btn {
+  flex: 1 1 0;
+  min-width: 0;
+  padding: 0 3px;
+  font-size: 12px;
+}
+
+.runs-typed {
+  width: calc(100% - 18px);
+  margin: 2px 9px 6px;
+}
+
+.runs-sep {
+  height: 1px;
+  margin: 4px 6px;
+  background: var(--line-2);
+}
+
+.runs-note {
+  padding: 4px 9px 6px;
+  color: var(--text-3);
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.runs-note.warn {
+  color: var(--warn);
+}
+
+/* the conversation with that box: softer lines, the words a step larger, and your own on a faint ground,
+   so they're found at a glance */
+.talk-page[data-boxed] .talk-head {
+  border-bottom-color: var(--line-2);
+}
+
+.talk-page[data-boxed] .talk > .you {
+  /* (it holds its time, which goes on a line of its own where the last has no room) */
+  display: flow-root;
+  margin: 12px 12px 0;
+  padding: 9px 12px;
+  border-radius: 10px;
+  background: rgb(255 255 255 / 0.05);
+  color: #c9d0db;
+  font-size: 14px;
+  line-height: 1.55;
+}
+
+/* when it was asked, and its copy button, at the end of its words (on their last line where there's room) */
+.said-at,
+.copy-words {
+  display: none;
+}
+
+.talk-page[data-boxed] .said-at {
+  display: inline-flex;
+  float: right;
+  align-items: center;
+  gap: 2px;
+  height: 22px;
+  margin: 1px -6px -2px 10px;
+  color: var(--text-3);
+  font-size: 11.5px;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.talk-page[data-boxed] .copy-words {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--text-3);
+  vertical-align: middle;
+  cursor: pointer;
+}
+
+.talk-page[data-boxed] .reply .copy-words {
+  margin: -2px 0 0 4px;
+}
+
+/* (a finger's reach is more than what's drawn) */
+.copy-words::before {
+  position: absolute;
+  inset: -9px -8px;
+  content: "";
+}
+
+.copy-words svg {
+  width: 13px;
+  height: 13px;
+}
+
+.copy-words:is(:active, :focus-visible) {
+  color: var(--text);
+}
+
+@media (hover: hover) {
+  .copy-words:hover {
+    background: rgb(255 255 255 / 0.08);
+    color: var(--text);
+  }
+}
+
+/* an earlier turn, open: its request on the same ground, what folds it again in that corner */
+.talk-page[data-boxed] .talk-turn.open {
+  position: relative;
+  padding-bottom: 2px;
+}
+
+.talk-page[data-boxed] .talk-turn.open .talk > .you {
+  padding: 9px 44px 9px 12px;
+}
+
+.talk-page[data-boxed] .talk-turn.open .talk-row {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  z-index: 1;
+  justify-content: center;
+  width: 40px;
+  min-height: 40px;
+  padding: 0;
+  border-radius: 10px;
+}
+
+/* (a phone keeps a tapped button's hover: only a pointer's, or the keys', lights it) */
+.talk-page[data-boxed] .talk-turn.open .talk-row:hover {
+  background: none;
+}
+
+.talk-page[data-boxed] .talk-turn.open .talk-row:is(:active, :focus-visible) {
+  background: rgb(255 255 255 / 0.08);
+}
+
+@media (hover: hover) {
+  .talk-page[data-boxed] .talk-turn.open .talk-row:hover {
+    background: rgb(255 255 255 / 0.08);
+  }
+}
+
+.talk-page[data-boxed] .talk-turn.open .talk-row .chev {
+  transform: rotate(-90deg);
+}
+
+.talk-page[data-boxed] .reply {
+  padding-top: 10px;
+  font-size: 14px;
+  line-height: 1.55;
+}
+
+.talk-page[data-boxed] .agent-view {
+  font-size: 13px;
+}
+
+.talk-page[data-boxed] .talk-queue {
+  border-top: 0;
+}
+
+.talk-page[data-boxed] .bar-note,
+.talk-page[data-boxed] .list.upward {
+  border-top-color: var(--line-2);
 }
 
 /* swiped: it goes with the finger; let go, it goes on and away, or comes back (moved only while it's

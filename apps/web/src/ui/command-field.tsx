@@ -9,6 +9,7 @@
  * starts a new one.
  */
 import {
+  ArrowUp,
   AudioLines,
   FileMusic,
   FileText,
@@ -24,6 +25,7 @@ import {
   type ClipboardEvent,
   type DragEvent,
   type KeyboardEvent,
+  type ReactNode,
   type RefObject,
   useCallback,
   useEffect,
@@ -808,6 +810,14 @@ export function useCommandField({ mode }: { mode: FieldMode }): CommandFieldStat
   };
 }
 
+/** What the page's field has as a box (ui/TalkPage.tsx), beside what every field has. */
+export interface FieldBox {
+  /** What the conversation runs with (ui/AgentRuns.tsx). */
+  picker: ReactNode;
+  /** Stops the request at work on the song; null: none works. */
+  stop: (() => void) | null;
+}
+
 /**
  * The field: the slash, then what's typed, with the files going with the request in a row of their own
  * over the words (lined up with them, wrapping as they need). In the bar one line; in the page
@@ -824,11 +834,17 @@ export function useCommandField({ mode }: { mode: FieldMode }): CommandFieldStat
 export function CommandField({
   f,
   multiline = false,
+  listed = f.rows.length > 0,
+  box: boxed = null,
   onFocus,
   onBlur,
 }: {
   f: CommandFieldState;
   multiline?: boolean;
+  /** The rows found are shown in a list. */
+  listed?: boolean;
+  /** The page's field as a box of its own, with its buttons in a row under the words; null: the plain field. */
+  box?: FieldBox | null;
   onFocus?: () => void;
   onBlur?: () => void;
 }) {
@@ -855,9 +871,9 @@ export function CommandField({
   const common = {
     role: 'combobox',
     'aria-label': f.on ? 'Ask, or search commands' : 'Search commands',
-    'aria-expanded': f.rows.length > 0,
+    'aria-expanded': listed,
     'aria-controls': `${f.id}-list`,
-    'aria-activedescendant': f.rows.length ? `${f.id}-${f.at}` : undefined,
+    'aria-activedescendant': listed ? `${f.id}-${f.at}` : undefined,
     'aria-autocomplete': 'list',
     // a phone held upright has room for the start of it beside the selection's words
     placeholder: f.placeholder,
@@ -877,14 +893,64 @@ export function CommandField({
   } as const;
   if (f.voice)
     return (
-      <div className="field voice">
-        <Slash />
+      <div className={`field voice${boxed ? ' boxed' : ''}`}>
+        {!boxed && <Slash />}
         <VoiceStrip f={f} />
       </div>
     );
+  const buttons = (
+    <>
+      {picks && (
+        <>
+          {/* (any kind may be picked: a phone greys out what a list of kinds doesn't know, a MusicXML
+              file among them, and what HO[LO] doesn't take is said under the field) */}
+          <input
+            ref={picker}
+            type="file"
+            multiple
+            hidden
+            onChange={(e) => {
+              const files = [...(e.target.files ?? [])];
+              // (the same file can be picked again after it's taken off)
+              e.target.value = '';
+              if (files.length) f.attach(files);
+            }}
+          />
+          <button
+            type="button"
+            className="att-add"
+            title="Attach a file"
+            aria-label="Attach a file"
+            onClick={() => picker.current?.click()}
+          >
+            <Paperclip aria-hidden="true" />
+          </button>
+        </>
+      )}
+      {boxed?.picker}
+      {f.mic && (
+        <button
+          type="button"
+          className={`att-add att-mic${picks ? '' : ' alone'}`}
+          title="Speak a request"
+          aria-label="Speak a request"
+          onClick={f.startVoice}
+        >
+          <Mic aria-hidden="true" />
+        </button>
+      )}
+    </>
+  );
+  const askRow = f.rows.find((c) => c.id === 'ask');
   return (
-    <div className={`field${f.chips.length ? ' has-chips' : ''}`}>
-      <Slash />
+    // (a press on the box's own room goes to its words)
+    <div
+      className={`field${f.chips.length ? ' has-chips' : ''}${boxed ? ' boxed' : ''}`}
+      onClick={
+        boxed ? (e) => !(e.target as Element).closest('button, input, textarea') && box.current?.focus() : undefined
+      }
+    >
+      {!boxed && <Slash />}
       {/* the files going with it: a row of their own over the words, which keep their line */}
       {f.chips.length > 0 && (
         <div className="field-chips">
@@ -934,43 +1000,31 @@ export function CommandField({
           onChange={(e) => f.setQuery(e.target.value)}
         />
       )}
-      {picks && (
-        <>
-          {/* (any kind may be picked: a phone greys out what a list of kinds doesn't know, a MusicXML
-              file among them, and what HO[LO] doesn't take is said under the field) */}
-          <input
-            ref={picker}
-            type="file"
-            multiple
-            hidden
-            onChange={(e) => {
-              const files = [...(e.target.files ?? [])];
-              // (the same file can be picked again after it's taken off)
-              e.target.value = '';
-              if (files.length) f.attach(files);
-            }}
-          />
-          <button
-            type="button"
-            className="att-add"
-            title="Attach a file"
-            aria-label="Attach a file"
-            onClick={() => picker.current?.click()}
-          >
-            <Paperclip aria-hidden="true" />
-          </button>
-        </>
-      )}
-      {f.mic && (
-        <button
-          type="button"
-          className={`att-add att-mic${picks ? '' : ' alone'}`}
-          title="Speak a request"
-          aria-label="Speak a request"
-          onClick={f.startVoice}
-        >
-          <Mic aria-hidden="true" />
-        </button>
+      {boxed ? (
+        // (the words keep the keyboard as a button under them is pressed: a phone's would go, and come back)
+        <div className="field-bar" onMouseDown={(e) => (e.target as Element).closest('button') && e.preventDefault()}>
+          {buttons}
+          {boxed.stop && (
+            <button type="button" className="btn icon field-stop" title="Stop" aria-label="Stop" onClick={boxed.stop}>
+              <Square aria-hidden="true" />
+            </button>
+          )}
+          {/* (while one works with nothing typed there's only Stop: the picker has the room) */}
+          {(!boxed.stop || f.typed) && (
+            <button
+              type="button"
+              className="btn icon primary field-send"
+              title={askRow?.title ?? 'Ask the agent'}
+              aria-label={askRow?.title ?? 'Ask the agent'}
+              disabled={!f.sendAnyway}
+              onClick={() => f.sendAnyway?.()}
+            >
+              <ArrowUp aria-hidden="true" />
+            </button>
+          )}
+        </div>
+      ) : (
+        buttons
       )}
     </div>
   );

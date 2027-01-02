@@ -16,9 +16,12 @@
  *    (styles/app.css). It stays out while the studio is worked in: its field has the keys only while
  *    they're in it (app/keys.ts).
  *
- * Under its header one quiet line says what the song's conversation runs with (the harness, its model
- * and effort) and what's left of that account's usage; a press opens the chooser under the conversation
- * (ui/AgentChooser.tsx). Where the conversation changed hands, a line between two turns says so.
+ * With the agent on, its field is a box: the words, and under them a row with the paperclip, the picker
+ * (the model and effort the song's conversation runs with, its border what's left of that account's
+ * usage; a press opens its menu, ui/AgentRuns.tsx), the mic, Stop while a request works, and Send. A phone on its side has no
+ * height for that: its field stays one line, and what it runs with is a line under the header, which
+ * opens the chooser under the conversation (ui/AgentChooser.tsx). Where the conversation changed hands,
+ * a line between two turns says so.
  *
  * Earlier turns are a line each, opened with a tap; the newest is whole. A conversation shorter than
  * the page gives the room it leaves to its earlier turns, which show more lines of themselves
@@ -36,7 +39,7 @@
  */
 import { ChevronRight, PanelRightClose } from 'lucide-react';
 import { Fragment, type RefObject, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { conversation, type Exchange, showChooser, useAgent } from '../app/agent.ts';
+import { conversation, type Exchange, showChooser, stopJob, useAgent } from '../app/agent.ts';
 import { type Layout, useLayout } from '../app/layout.ts';
 import { useSeenOnHost } from '../app/notify.ts';
 import { pageCovers, windowOpened } from '../app/page-layout.ts';
@@ -44,6 +47,7 @@ import { closeBar, store, useApp } from '../app/store.ts';
 import { markSeen } from '../app/tray.ts';
 import { Chooser, RunsLine } from './AgentChooser.tsx';
 import { Queue } from './AgentQueue.tsx';
+import { RunsMenu, RunsPicker } from './AgentRuns.tsx';
 import { movedLine } from './agent-chooser.ts';
 import { atEnd, typing, useShownRoom, watchShown } from './bar-swipe.ts';
 import { CommandField, CommandList, TakeNotice, useCommandField } from './command-field.tsx';
@@ -247,6 +251,13 @@ export function TalkPage({ docks = false, leaving = false }: { docks?: boolean; 
   // row that would say the same under it (the room's the field's)
   const asking = f.rows.length === 1 && f.rows[0]?.id === 'ask';
   const quiet = f.retake !== null && layout !== 'desktop' && asking;
+  // the field as a box, with its buttons under the words (not where there's no height for it)
+  const boxed = f.on && !!f.project && !sideways;
+  const listed = f.rows.length > 0 && !quiet && !(boxed && asking);
+  const upright = layout === 'phone-portrait';
+  const pickerAt = useRef<HTMLButtonElement>(null);
+  const [runsOpen, setRunsOpen] = useState(false);
+  const works = talk.findLast((ex) => ex.working && ex.job)?.job ?? null;
   useShownRoom(room);
   usePageRoom(room, layout, scanOpen);
   useSwipeToClose(page, page, covers ? 'down' : 'right');
@@ -273,6 +284,19 @@ export function TalkPage({ docks = false, leaving = false }: { docks?: boolean; 
     if (busy && choosingFor === project) showChooser(null);
   }, [busy, choosingFor, project]);
   useEffect(() => () => showChooser(null), []);
+  // the picker's menu: not while a request works, nor on another song, nor where there's no picker
+  // biome-ignore lint/correctness/useExhaustiveDependencies: put away as any of these changes
+  useEffect(() => setRunsOpen(false), [busy, project, boxed, f.voice !== null]);
+  const runsMenu = runsOpen && boxed && project && (
+    <RunsMenu
+      project={project}
+      sheet={upright}
+      onClose={(back) => {
+        setRunsOpen(false);
+        if (back) pickerAt.current?.focus({ preventScroll: true });
+      }}
+    />
+  );
   // the newest reply, shown here with a dock: once the page closes a phone keeps that row at hand
   const docked = newest && !newest.working && newest.view?.dock?.length ? newest.job : null;
   useEffect(() => {
@@ -359,6 +383,7 @@ export function TalkPage({ docks = false, leaving = false }: { docks?: boolean; 
         aria-modal={covers ? 'true' : undefined}
         aria-label="Commands"
         data-wide={wide ? '' : undefined}
+        data-boxed={boxed ? '' : undefined}
         data-retake={f.retake !== null ? '' : undefined}
         data-leaving={leaving ? '' : undefined}
         onDragOver={f.onDragOver}
@@ -387,8 +412,8 @@ export function TalkPage({ docks = false, leaving = false }: { docks?: boolean; 
             </button>
           )}
         </div>
-        {/* what the song's conversation runs with, and what's left of its usage: a press opens the chooser */}
-        {f.on && project && !wide && <RunsLine project={project} busy={busy} />}
+        {/* what the song's conversation runs with, and what's left of its usage, where the field has no picker */}
+        {f.on && project && !wide && !boxed && <RunsLine project={project} busy={busy} />}
         <div ref={thread} className="talk-thread">
           <div className="talk-body">
             {!newest || !project ? (
@@ -428,7 +453,15 @@ export function TalkPage({ docks = false, leaving = false }: { docks?: boolean; 
                 {/* (where the conversation changed hands: one quiet line) */}
                 {movedHere && <div className="talk-moved">{movedHere}</div>}
                 <div className="talk newest" aria-live="polite" data-turn={newest.job ?? undefined}>
-                  <TalkBody ex={newest} project={project} busy={busy} elapsed last choosing={choosing} />
+                  <TalkBody
+                    ex={newest}
+                    project={project}
+                    busy={busy}
+                    elapsed
+                    last
+                    choosing={choosing}
+                    stopInField={boxed}
+                  />
                   {choosing && <Chooser project={project} ex={carries} />}
                 </div>
                 {/* what waits on the song behind it, in the order it'll start */}
@@ -443,9 +476,40 @@ export function TalkPage({ docks = false, leaving = false }: { docks?: boolean; 
           </div>
         )}
         <TakeNotice f={f} />
-        {f.rows.length > 0 && !quiet && <CommandList f={f} upward />}
-        <CommandField f={f} multiline onFocus={() => setFocused(true)} onBlur={() => setFocused(false)} />
+        {/* (asking the agent, and nothing else found: the box's Send says it) */}
+        {listed && <CommandList f={f} upward />}
+        <div className="talk-foot">
+          {!upright && runsMenu}
+          <CommandField
+            f={f}
+            multiline
+            listed={listed}
+            box={
+              boxed && project
+                ? {
+                    picker: (
+                      <RunsPicker
+                        ref={pickerAt}
+                        project={project}
+                        busy={busy}
+                        open={runsOpen}
+                        onPress={() => {
+                          // (a phone's keyboard goes: the sheet is in its place)
+                          if (upright) f.field.current?.blur();
+                          setRunsOpen(true);
+                        }}
+                      />
+                    ),
+                    stop: works ? () => void stopJob(works).catch(() => undefined) : null,
+                  }
+                : null
+            }
+            onFocus={() => setFocused(true)}
+            onBlur={() => setFocused(false)}
+          />
+        </div>
       </section>
+      {upright && runsMenu}
     </div>
   );
 }

@@ -355,6 +355,12 @@ async function open(ctx, id) {
   return page;
 }
 
+/** The field's picker says (in its title) what the song's conversation runs with. */
+const runsWith = (page, text) =>
+  until(`the picker never said ${text}`, async () =>
+    text.test((await page.locator('.talk-page .runs-pick').getAttribute('title')) ?? ''),
+  );
+
 /** The fake microphone's take recorded whole (the strip's time past its end), and Stop. */
 async function speakTheTake(page) {
   const strip = page.locator('.voice-strip');
@@ -387,7 +393,7 @@ async function ask(page, text) {
   if (!(await page.locator('.talk-page').count())) await page.locator('.cb-bar').first().click();
   await field(page).waitFor();
   await field(page).fill(text);
-  await page.locator('.talk-page [role=option]', { hasText: 'Ask the agent' }).first().click();
+  await page.locator('.talk-page .field-send[title^="Ask the agent"]').click();
 }
 
 /**
@@ -603,7 +609,7 @@ const SCENARIOS = {
     await field(page).fill(
       `${said}\nstandin: import {"attachment": "${melody.attachment}", "as": "notes", "name": "Vocal", "at": "1"}; finish Added the melody`,
     );
-    await page.locator('.talk-page [role=option]', { hasText: 'Ask the agent, with 2 files' }).first().click();
+    await page.locator('.talk-page .field-send[title^="Ask the agent, with 2 files"]').click();
     await page.locator('.talk-page .reply', { hasText: 'Added the melody' }).waitFor({ timeout: 60_000 });
     await track(page, 'Vocal').waitFor();
     const vocal = (await api(`/api/projects/${id}`)).tracks.find((t) => t.name === 'Vocal');
@@ -704,7 +710,7 @@ const SCENARIOS = {
     await field(page).fill(
       `${SAID}\nstandin: import {"attachment": "@{Melody 1.wav}", "as": "notes", "tempo": "adopt", "name": "Vocal"}; track_add {"name": "Piano"}; track_add {"name": "Bass"}; finish Started Rain`,
     );
-    await page.locator('.talk-page [role=option]', { hasText: 'Ask the agent, with 2 files' }).first().click();
+    await page.locator('.talk-page .field-send[title^="Ask the agent, with 2 files"]').click();
     await page.locator('.talk-page .reply', { hasText: 'Started Rain' }).waitFor({ timeout: 60_000 });
     const song = await api(`/api/projects/${rain.id}`);
     const names = song.tracks.map((t) => t.name);
@@ -735,7 +741,7 @@ const SCENARIOS = {
     await field(page).fill(
       `${SAID}\nstandin: song_set {"new": true, "title": "Storm", "request": ${handed}}; finish Started Storm`,
     );
-    await page.locator('.talk-page [role=option]', { hasText: 'Ask the agent, with 2 files' }).first().click();
+    await page.locator('.talk-page .field-send[title^="Ask the agent, with 2 files"]').click();
     await until(
       'the new song never had its tracks',
       async () => {
@@ -1015,7 +1021,7 @@ const SCENARIOS = {
       if (!(await page.locator('.talk-page').count())) await page.locator('.cb-bar').first().click();
       await field(page).waitFor();
     };
-    const send = (page) => page.locator('.talk-page [role=option]', { hasText: 'Ask the agent' }).first().click();
+    const send = (page) => page.locator('.talk-page .field-send[title^="Ask the agent"]').click();
     const again = async (page) => {
       await page.reload();
       await page.getByRole('button', { name: 'Start the studio' }).click();
@@ -1211,7 +1217,7 @@ const SCENARIOS = {
       // sent: both go with the request
       const sent = page.waitForRequest((r) => r.url().endsWith('/api/agent/requests') && r.method() === 'POST');
       await field(page).fill('standin: finish Read them both');
-      await page.locator('.talk-page [role=option]', { hasText: 'Ask the agent' }).first().tap();
+      await page.locator('.talk-page .field-send[title^="Ask the agent"]').tap();
       const went = (await sent).postDataJSON();
       if (went.attachments?.length !== 2)
         throw new Error(`the request went with ${went.attachments?.length ?? 0} files, not the 2 picked`);
@@ -1291,7 +1297,7 @@ const SCENARIOS = {
   async choose({ ctx, id, token }) {
     const page = await open(ctx, id);
     const newest = (text) => page.locator('.talk-page .talk.newest .reply', { hasText: text }).waitFor();
-    const line = (text) => page.locator('.talk-page .talk-runs', { hasText: text }).waitFor();
+    const line = (text) => runsWith(page, text);
     const host = async () => {
       const { harness, model, effort } = await api('/api/agent/settings', { token });
       return JSON.stringify({ harness, model, effort });
@@ -1337,6 +1343,52 @@ const SCENARIOS = {
     await page.close();
   },
 
+  /** The field's picker: what's picked in its menu is the song's own at once; Stop stays in reach while the next is typed. */
+  async picker({ ctx, id, token }) {
+    const page = await open(ctx, id);
+    const choice = async () => (await api(`/api/agent/threads/${id}`, { token })).choice;
+    const pick = page.locator('.talk-page .runs-pick');
+    const menu = page.locator('.runs-menu');
+    // (a request first: its account's limits are then as that says them, not used up as an earlier check left them)
+    await ask(page, 'standin: finish Ready');
+    await page.locator('.talk-page .talk.newest .reply', { hasText: 'Ready' }).waitFor();
+    await runsWith(page, /^Claude Code · Opus · low(?! · Used up)/);
+    // another effort: kept for the song, the menu still open for more
+    await pick.click();
+    await menu.getByRole('radio', { name: 'High', exact: true }).click();
+    await runsWith(page, /^This song: Claude Code · Opus · high/);
+    await until('the effort picked never reached the host', async () => (await choice())?.effort === 'high');
+    // another harness
+    await menu.locator('.runs-row', { hasText: 'Codex' }).click();
+    await runsWith(page, /^This song: Codex/);
+    await until('the harness picked never reached the host', async () => (await choice())?.harness === 'codex');
+    // Escape closes the menu, not the page, and the picker has the keys again
+    await page.keyboard.press('Escape');
+    await menu.waitFor({ state: 'detached' });
+    if (!(await page.locator('.talk-page').count())) throw new Error('Escape in the menu closed the page');
+    if (!(await pick.evaluate((el) => el === document.activeElement))) throw new Error('the picker lost the keys');
+    // and back to what Settings says
+    await pick.click();
+    await menu.locator('.runs-row', { hasText: 'As in Settings' }).click();
+    await runsWith(page, /^Claude Code · Opus · low/);
+    await until('the song kept its own choice', async () => (await choice()) === null);
+    await page.keyboard.press('Escape');
+    // while one works the picker rests, and Stop stays beside Send as the next is typed
+    await ask(page, 'standin: wait 20000; finish Never said');
+    const stop = page.locator('.talk-page .field-stop');
+    await stop.waitFor();
+    if (!(await pick.isDisabled())) throw new Error('what it runs with can be changed while a request works');
+    await field(page).fill('and then the harp');
+    if (!(await page.locator('.talk-page .field-send').isEnabled()))
+      throw new Error('Send is off while a request works');
+    await stop.click();
+    await stop.waitFor({ state: 'detached' });
+    if ((await field(page).inputValue()) !== 'and then the harp') throw new Error('Stop took what was being typed');
+    if (await pick.isDisabled()) throw new Error('the picker still rests after Stop');
+    await field(page).fill('');
+    await page.close();
+  },
+
   /**
    * An API key added in Settings › Agent, used, run out of credit: the reply says so, and the request is
    * carried on with the same harness's plan from the chooser. The key is kept on the runner's computer only.
@@ -1346,7 +1398,7 @@ const SCENARIOS = {
     const made = ['sk-ant-api03', 'c'.repeat(24), 'Qx4F'].join('-');
     const page = await open(ctx, id);
     const newest = (text) => page.locator('.talk-page .talk.newest .reply', { hasText: text }).waitFor();
-    const line = (text) => page.locator('.talk-page .talk-runs', { hasText: text }).waitFor();
+    const line = (text) => runsWith(page, text);
     try {
       // a request on the plan first (its account's limits as a run on it says them: an earlier check's
       // "limit" has since passed)
@@ -1461,7 +1513,7 @@ const SCENARIOS = {
         throw new Error('the chooser offers the plan that’s signed out');
       await chooser.locator('.btn.primary', { hasText: 'Continue' }).click();
       await page.locator('.talk-page .talk.newest .reply', { hasText: 'Added it on the key' }).waitFor();
-      await page.locator('.talk-page .talk-runs', { hasText: /^This song: Claude Code · API key/ }).waitFor();
+      await runsWith(page, /^This song: Claude Code · API key/);
       const choice = (await api(`/api/agent/threads/${id}`, { token })).choice;
       if (choice?.harness !== 'claude' || choice?.auth !== 'key')
         throw new Error(`the song’s own choice is ${JSON.stringify(choice)}`);

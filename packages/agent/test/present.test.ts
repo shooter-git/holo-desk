@@ -39,6 +39,31 @@ describe('versions of the song, for a reply’s view', () => {
 });
 
 describe('finish, with what the reply shows', () => {
+  it('resolves a bank of faders and what a plugin listens to', async () => {
+    const api = withReverb();
+    const strings = api.project.tracks.find((t) => t.id === 'trk_strings');
+    strings?.channel.inserts.push({ ...newPlugin('compressor'), id: 'fx_comp' });
+    const finish = (view: unknown[]) => ({ label: 'x', reply: 'Here they are.', view });
+    await call(
+      api,
+      'finish',
+      finish([
+        { faders: ['strings', 'master'] },
+        { select: { track: 'Strings', param: 'compressor.sidechain' }, label: 'Listens to' },
+      ]),
+    );
+    expect(sent(api).view).toEqual([
+      { faders: ['trk_strings', 'master'] },
+      { select: { track: 'trk_strings', param: 'listen:fx_comp' }, label: 'Listens to' },
+    ]);
+    const why = (view: unknown[]) => refused(api, 'finish', finish(view));
+    expect(await why([{ select: { track: 'Strings', param: 'reverb.sidechain' } }])).toMatch(/can't take a side chain/);
+    expect(await why([{ slider: { track: 'Strings', param: 'compressor.sidechain' } }])).toMatch(/from a select/);
+    expect(await why([{ select: { track: 'Strings', param: 'volume' } }])).toMatch(/use a slider/);
+    expect(await why([{ select: { track: 'Strings', param: 'mute' } }])).toMatch(/use a toggle/);
+    expect(await why([{ faders: ['Nobody'] }])).toMatch(/Nobody/);
+  });
+
   it('sends the view in the song’s ids', async () => {
     const api = withReverb();
     await call(api, 'version', { name: 'Lower' });

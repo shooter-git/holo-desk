@@ -6,7 +6,18 @@
  * nothing here runs without their click, except a go the reply brings when they asked to see
  * something (live.ts runs it as the reply arrives, on the device that asked).
  */
-import { AFTER, BEFORE, type Binding, bindingInfo, bindingOps, type Go, type Play, type View } from '@holo/agent/view';
+import {
+  AFTER,
+  BEFORE,
+  type Binding,
+  bindingInfo,
+  bindingOps,
+  type Go,
+  type Play,
+  selectInfo,
+  selectOps,
+  type View,
+} from '@holo/agent/view';
 import {
   type AudioNote,
   barToTick,
@@ -329,6 +340,16 @@ export function setBinding(b: Binding, value: number): boolean {
   if (!song) return false;
   const ops = bindingOps(song, b, value);
   return ops.length > 0 && apply(ops, stepName(song, b)) !== null;
+}
+
+/** A select's option chosen: one undo step. False when it's gone from the song. */
+export function setOption(b: Binding, value: string): boolean {
+  const song = store.get().project;
+  const info = song && selectInfo(song, b);
+  if (!info) return false;
+  const ops = selectOps(song, b, value);
+  const channel = info.channel === 'the master' ? 'Master' : info.channel;
+  return ops.length > 0 && apply(ops, `${channel}: ${info.name}`) !== null;
 }
 
 /** A slider's drag begins: everything until it ends is one undo step. */

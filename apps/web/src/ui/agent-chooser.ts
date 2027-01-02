@@ -229,12 +229,20 @@ export function runsLine(
   return { text: `${r.own ? 'This song: ' : ''}${parts.join(' · ')}`, usage };
 }
 
-/** What the field's picker says: a button with the model and effort, its border saying what's left. */
+/** How much is left, as its figure is coloured: four fifths or more, half or more, under half, a fifth or less. */
+export type UsageLevel = 'full' | 'good' | 'half' | 'low';
+
+/**
+ * What the field's picker says: a button as wide as the room between the field's others, with the model and
+ * effort and, where it fits, what's left (ui/AgentRuns.tsx), which its border says too.
+ */
 export interface RunsPick {
   /** "Opus · Medium", "Opus · Medium · API" on its key; the harness's name where its model isn't known. */
   label: string;
-  /** The model alone, where there's room for no more (a phone's field at rest). */
+  /** The model alone: it gives way where there's no room for all of it. */
   short: string;
+  /** What's left ("63% left", and "63%" for less room), or what its key has spent; null where it isn't known, or `stop` says it. */
+  usage: { text: string; short: string; level: UsageLevel | null } | null;
   /** Its border: plain (half or more left, or nothing known: a key, a harness that doesn't say), under half, a fifth or less. */
   tone: 'plain' | 'half' | 'low';
   /** Why it can't run now, in a word or two ("Used up", "Out of credit"); null when it can. */
@@ -257,10 +265,16 @@ export function runsPick(
   const warn = line.usage?.warn ?? false;
   // (a warning that isn't a share running low is one that stops it)
   const stops = warn && !(left?.level === 'low' && line.usage?.text === left.text);
+  // (how long ago it was read is the title's to say)
+  const usage = stops ? '' : (line.usage?.text.replace(/, read .*$/, '') ?? '');
+  const share = left && r.info ? percentLeft(r.info, r.model, r.effort, c) : null;
+  const level = share === null ? null : warn ? 'low' : share < 50 ? 'half' : share < 80 ? 'good' : 'full';
   return {
     label,
     short,
-    tone: warn ? 'low' : left && r.info && underHalf(r.info, r.model, r.effort, c) ? 'half' : 'plain',
+    // (a key's spending has no limit to be a share of, so no colour)
+    usage: usage ? { text: usage, short: usage.replace(/ (left|this month)$/, ''), level } : null,
+    tone: warn ? 'low' : level === 'half' ? 'half' : 'plain',
     stop: stops && line.usage ? shown(line.usage.text.split(',')[0] ?? '') : null,
     title: [line.text, line.usage?.text].filter(Boolean).join(' · '),
   };
@@ -300,12 +314,12 @@ export function findModels<T extends { value: string; label: string }>(models: r
   return models.filter((m) => has(m.value) || has(m.label));
 }
 
-/** Under half of the tightest limit left, as the percentage is said (49.6% is said as 50%). */
-function underHalf(h: HarnessInfo, model: string, effort: string, c: Clock): boolean {
+/** What's left of the tightest limit, as the percentage is said (49.6% is said as 50%); null where it isn't known. */
+function percentLeft(h: HarnessInfo, model: string, effort: string, c: Clock): number | null {
   const groups = groupsOf(h);
   const name = [model, runsWith(h, model, effort).model].find((m) => m && groupFor(groups, m)) ?? null;
   const w = tightestOf(groups, name, c.now);
-  return !!w && Math.round((1 - w.used) * 100) < 50;
+  return w ? Math.round((1 - w.used) * 100) : null;
 }
 
 /** What's left for a harness, beside its name in the picker's menu ("71% left"); null when it isn't known. */

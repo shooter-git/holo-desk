@@ -48,11 +48,13 @@ import {
   loadThread,
   newConversation,
   requestContext,
+  serverNow,
   showChooser,
   songRequests,
   takeLostRequests,
   useAgent,
 } from '../app/agent.ts';
+import { type MadePanel, madePanels, panelCommands } from '../app/agent-panels.ts';
 import { api } from '../app/api.ts';
 import { type AttachmentKind, classify, MAX_FILES, MAX_RECORDING_MS, type Ready, ready } from '../app/attach.ts';
 import { ACTIONS, barStateOf } from '../app/bar-actions.ts';
@@ -73,6 +75,7 @@ import {
 } from '../app/voice.ts';
 import { clock, lengthOf, melodyChipName, withoutMelody, withoutWords, withWords } from '../app/voice-text.ts';
 import { closeMenu } from './menu.tsx';
+import { saidDay } from './said-at.ts';
 import { Slash } from './slash.tsx';
 
 /**
@@ -242,7 +245,14 @@ export interface CommandFieldState {
  * a reply that came while it was closed has been seen, and the song's conversation is read afresh; as
  * it closes, the keyboard goes back to where it was.
  */
-export function useCommandField({ mode }: { mode: FieldMode }): CommandFieldState {
+export function useCommandField({
+  mode,
+  openPanel,
+}: {
+  mode: FieldMode;
+  /** Opens the turn a panel is in, at it (the page: a bar has no conversation to open it in). */
+  openPanel?: (p: MadePanel) => void;
+}): CommandFieldState {
   const app = useApp((s) => s);
   const a = useAgent((x) => x);
   const layout = useLayout();
@@ -285,11 +295,18 @@ export function useCommandField({ mode }: { mode: FieldMode }): CommandFieldStat
       choose: () => project && showChooser(project),
     },
   );
+  /** The panels the agent has made on this song, found by their titles and what they hold. */
+  const madeRows = () => {
+    if (!openPanel || !app.project) return [];
+    const now = serverNow();
+    return panelCommands(madePanels(conversation(a, project), app.project), (at) => saidDay(at, { now }), openPanel);
+  };
   const extra: Extra =
     on && project
       ? {
           suggest: agentRows.suggest,
-          commands: agentRows.commands,
+          // (made only once something's typed: with nothing typed, no panel is offered)
+          commands: [...agentRows.commands, ...(typed ? madeRows() : [])],
           ask: (text) => ({
             id: 'ask',
             title: chips.length
@@ -1188,6 +1205,13 @@ export function CommandList({ f, upward = false }: { f: CommandFieldState; upwar
           onPointerMove={() => i !== f.at && f.setActive(i)}
           onClick={() => f.run(c)}
         >
+          {c.lamp !== undefined && (
+            <i
+              className="made-lamp"
+              style={c.lamp ? { background: c.lamp, color: c.lamp } : undefined}
+              aria-hidden="true"
+            />
+          )}
           <span className="title">{c.title}</span>
           {c.keys ? <span className="hint keys">{c.keys}</span> : c.note && <span className="hint">{c.note}</span>}
         </div>

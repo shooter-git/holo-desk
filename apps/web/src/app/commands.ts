@@ -154,6 +154,8 @@ export interface Command {
   keys?: string;
   /** Shown where the keys would be, on a row that has none: the bar a marker is at. */
   note?: string;
+  /** A light before its title, in this colour ('' is the lamp's own): a panel the agent made. */
+  lamp?: string;
   /** More words it's found by ("export" for Bounce), counted as the group is. */
   also?: string;
   /** Whether it can do anything now (what it acts on is there); always, when not given. */
@@ -181,6 +183,9 @@ export const MAX_ROWS = 8;
 
 /** A group's match counts for less than the title's, as a pack's name does in the Library. */
 const GROUP_WEIGHT = 0.4;
+/** The group of the panels the agent has made, and the most of them listed: the studio's commands keep their room. */
+export const PANELS = 'Panels';
+const PANELS_MOST = 3;
 
 const song = (s: BarState) => s.project !== null;
 const someNotes = (s: BarState) => s.selectedNotes.length > 0;
@@ -931,7 +936,10 @@ export function barRows(query: string, s: BarState, act: Actions, extra: Extra =
       return ask ? [go, ask] : [go];
     }
   }
-  const ranked = rank(q, [...table, ...(extra.commands ?? []).filter((c) => c.available?.(s) ?? true)], fields);
+  let panels = 0;
+  const ranked = rank(q, [...table, ...(extra.commands ?? []).filter((c) => c.available?.(s) ?? true)], fields).filter(
+    (r) => r.item.group !== PANELS || ++panels <= PANELS_MOST,
+  );
   // a request in a sentence isn't a sound's name: the Library is offered for a word or two
   const library: Command[] =
     ask && q.length > 2

@@ -6,6 +6,7 @@ import {
   barRows,
   type Command,
   commandTable,
+  PANELS,
   typedPosition,
 } from '../src/app/commands.ts';
 import { KEY_COMMANDS } from '../src/app/keys.ts';
@@ -108,6 +109,25 @@ describe('the bar’s commands', () => {
       .at(-1)
       ?.run();
     expect(phone.calls).toEqual(['set({"mobileTab":"library","librarySearch":"cello"})']);
+  });
+
+  it('lists the panels the agent made by name, three at most', () => {
+    const { act } = recorder();
+    const panel = (i: number): Command => ({
+      id: `panel-${i}`,
+      title: `Mix ${i}`,
+      group: PANELS,
+      also: 'Bass faders',
+      note: 'Yesterday',
+      run: () => undefined,
+    });
+    const commands = [1, 2, 3, 4, 5].map(panel);
+    const ids = (q: string) => barRows(q, studio(), act, { commands }).map((c) => c.id);
+    expect(ids('mix').filter((id) => id.startsWith('panel-'))).toEqual(['panel-1', 'panel-2', 'panel-3']);
+    expect(ids('mix')).toContain('mixer');
+    // by what it holds, under the track of that name
+    expect(ids('bass')[0]).not.toMatch(/^panel-/);
+    expect(ids('bass')).toContain('panel-1');
   });
 
   it('is just a field when nothing is typed: only what fits the window open is offered', () => {

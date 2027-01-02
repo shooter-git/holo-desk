@@ -21,11 +21,14 @@ import {
   type ListItem,
   type Point,
   type Span,
+  selectInfo,
   type View,
 } from '@holo/agent/view';
-import { barToTick, firstBar, type ParamDef, type Project } from '@holo/session';
-import { ChevronRight, Play, Square } from 'lucide-react';
+import { barToTick, type Channel, firstBar, type ParamDef, type Project } from '@holo/session';
+import { ChevronDown, ChevronRight, Play, Square } from 'lucide-react';
 import { type CSSProperties, type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
+import { updateChannel } from '../app/actions.ts';
+import { asKnob, inTurn, trackOf } from '../app/agent-panels.ts';
 import {
   askNext,
   commandInfo,
@@ -36,6 +39,7 @@ import {
   playBars,
   runCommand,
   setBinding,
+  setOption,
   setRecordingNoteLister,
   slide,
   slideEnd,
@@ -49,9 +53,11 @@ import { closeForStudio } from '../app/page-layout.ts';
 import { useApp } from '../app/store.ts';
 import { recordingNotes } from '../audio/notes.ts';
 import { editableNotes } from './AudioNotes.tsx';
-import { dbToFader, faderToDb, Knob } from './controls.tsx';
+import { useShown } from './automation-controls.tsx';
+import { dbToFader, Fader, faderToDb, formatDb, Knob, Meter } from './controls.tsx';
 import { prepare, useFrame, useSize } from './frame.ts';
 import { PanelContext } from './knob-faces.tsx';
+import { openMenuAt } from './menu.tsx';
 import { centredRange, drawMiniNotes, type MiniNote, rangeOf } from './mini-notes.ts';
 import { useFitView } from './view-fit.ts';
 import { drawClipWave } from './wave.ts';
@@ -328,10 +334,6 @@ function Slider({ b, label, min, max }: { b: Binding; label?: string; min?: numb
   );
 }
 
-/** Whether a slider is drawn as a knob: asked to be, and not one that travels as a fader. */
-const asKnob = (b: Block): boolean =>
-  'slider' in b && !!b.knob && b.slider.param !== 'volume' && !b.slider.param.startsWith('send:');
-
 /** A setting on a knob, as a plugin's window has it: a drag, or a burst of keys, is one undo step. */
 function KnobSetting({ b, label, min, max }: { b: Binding; label?: string; min?: number; max?: number }) {
   const song = useApp((s) => s.project);
@@ -389,6 +391,163 @@ function Toggle({ ctx, b, label }: { ctx: Ctx; b: Binding; label?: string }) {
     >
       <span>{label ?? info.name}</span>
     </button>
+  );
+}
+
+/** A setting of names, or what a plugin listens to: the one it has, and the studio's menu of the rest. */
+function Select({ ctx, b, label }: { ctx: Ctx; b: Binding; label?: string }) {
+  const song = useApp((s) => s.project);
+  const info = song ? selectInfo(song, b) : null;
+  if (!info) return null;
+  const words = label ?? (b.param.startsWith('listen:') ? 'Listens to' : info.name);
+  // (what it listened to is gone from the song: its own sound is what it hears)
+  const now = info.options.find((o) => o.value === info.value) ?? info.options[0];
+  return (
+    <div className="v-select">
+      <span className="v-label">{words}</span>
+      <button
+        type="button"
+        className="v-pick"
+        aria-haspopup="menu"
+        aria-label={`${words}: ${now?.label ?? ''}`}
+        title={`${info.channel}: ${info.name}`}
+        onClick={(e) =>
+          openMenuAt(
+            e.currentTarget,
+            info.options.map((o) => ({
+              label: o.label,
+              color: o.color,
+              checked: o === now,
+              focus: o === now,
+              onSelect: () => {
+                if (o !== now && !setOption(b, o.value)) ctx.say('That setting is gone from the song');
+              },
+            })),
+          )
+        }
+      >
+        {now?.color && <i style={{ background: now.color }} aria-hidden="true" />}
+        <span className="grow">{now?.label}</span>
+        <ChevronDown size={13} aria-hidden="true" />
+      </button>
+    </div>
+  );
+}
+
+// ---- faders ----
+
+/** A fader's length in a bank, and the least a strip is wide, with the gap between two. */
+const FADER_H = 136;
+const STRIP_W = 54;
+const STRIP_GAP = 10;
+
+/** How many strips stand in a row of this width: as many as fit, or fewer, so the rows come out even. */
+export function stripsAcross(n: number, width: number): number {
+  const fit = Math.max(1, Math.min(n, Math.floor((width + STRIP_GAP) / (STRIP_W + STRIP_GAP))));
+  return Math.ceil(n / Math.ceil(n / fit));
+}
+
+/** A channel as the Mixer has it: its level, its fader and meter, mute and solo, and its name on its colour. */
+function BankStrip({ id, name, color, channel }: { id: string; name: string; color?: string; channel: Channel }) {
+  const inactive = useApp((s) => !!s.project?.tracks.find((t) => t.id === id)?.inactive);
+  const isTrack = useApp((s) => !!s.project?.tracks.some((t) => t.id === id));
+  // (its lane's level as the song plays, where it's automated, as the Mixer's fader shows)
+  const level = useShown(id, channel, 'volume', channel.volume);
+  const b = useMemo(() => ({ track: id, param: 'volume' }), [id]);
+  const held = useRef(false);
+  const end = () => {
+    if (!held.current) return;
+    held.current = false;
+    slideEnd();
+  };
+  // (gone mid-drag, its step still ends)
+  const ends = useRef(end);
+  ends.current = end;
+  useEffect(() => () => ends.current(), []);
+  return (
+    <div className="v-strip" style={color ? ({ '--stripe': color } as CSSProperties) : undefined}>
+      <span className="v-db">{formatDb(level.value)}</span>
+      {/* (a finger takes the fader by its cap: anywhere else, it scrolls the conversation) */}
+      <div
+        className="v-run"
+        onPointerDownCapture={(e) => {
+          if (e.pointerType === 'touch' && !(e.target as Element).closest('.fader-cap')) e.stopPropagation();
+        }}
+      >
+        <Fader
+          db={level.value}
+          length={FADER_H}
+          label={`${name} volume`}
+          noWheel
+          ring={level.recording}
+          onBegin={() => {
+            if (held.current) return;
+            held.current = true;
+            slideStart(b);
+          }}
+          onChange={(v) => slide(b, v)}
+          onEnd={end}
+        />
+        <Meter id={id} width={10} height={FADER_H - 8} />
+      </div>
+      <div className="v-chips">
+        {id !== 'master' && (
+          <button
+            type="button"
+            className={`chip mute${channel.mute ? ' on' : ''}`}
+            title="Mute"
+            aria-label={`Mute ${name}`}
+            aria-pressed={channel.mute}
+            disabled={inactive}
+            onClick={() => updateChannel(id, { mute: !channel.mute }, 'Mute')}
+          >
+            M
+          </button>
+        )}
+        {isTrack && (
+          <button
+            type="button"
+            className={`chip solo${channel.solo ? ' on' : ''}`}
+            title="Solo"
+            aria-label={`Solo ${name}`}
+            aria-pressed={channel.solo}
+            disabled={inactive}
+            onClick={() => updateChannel(id, { solo: !channel.solo }, 'Solo')}
+          >
+            S
+          </button>
+        )}
+      </div>
+      <span className="v-name" title={name}>
+        {name}
+      </span>
+    </div>
+  );
+}
+
+/** Channels side by side, in even rows where they don't fit in one. One gone from the song isn't there. */
+function Bank({ ids }: { ids: readonly string[] }) {
+  const song = useApp((s) => s.project);
+  const box = useRef<HTMLDivElement>(null);
+  const { w } = useSize(box);
+  if (!song) return null;
+  const strips = ids.flatMap((id) => {
+    if (id === 'master') return [{ id, name: 'Stereo Out', channel: song.master }];
+    const t = song.tracks.find((x) => x.id === id);
+    if (t) return [{ id, name: t.name, color: t.color, channel: t.channel }];
+    const bus = song.buses.find((x) => x.id === id);
+    return bus ? [{ id, name: bus.name, channel: bus.channel }] : [];
+  });
+  return (
+    <div
+      className="v-bank"
+      ref={box}
+      style={w > 0 ? { gridTemplateColumns: `repeat(${stripsAcross(strips.length, w)}, minmax(0, 1fr))` } : undefined}
+    >
+      {strips.map((s) => (
+        <BankStrip key={s.id} {...s} />
+      ))}
+    </div>
   );
 }
 
@@ -680,44 +839,26 @@ function ListView({ ctx, items, at }: { ctx: Ctx; items: ListItem[]; at: string 
   );
 }
 
-/** The track everything in these blocks is about (what they set, and the bars they draw), when it's one; else null. */
-export function trackOf(blocks: readonly Block[]): string | null {
-  const ids = new Set<string>();
-  const act = (a: Action | undefined) => a && 'set' in a && ids.add(a.set.track);
-  const walk = (b: Block | string | number): void => {
-    if (typeof b !== 'object') return;
-    if ('row' in b) b.row.forEach(walk);
-    else if ('group' in b) b.group.forEach(walk);
-    else if ('table' in b) b.table.rows.flat().forEach(walk);
-    else if ('list' in b) for (const it of b.list) act(it.do);
-    else if ('choice' in b) for (const o of b.choice) act(o.do);
-    else if ('button' in b) act(b.do);
-    else if ('slider' in b) ids.add(b.slider.track);
-    else if ('toggle' in b) ids.add(b.toggle.track);
-    else if ('notes' in b) ids.add(b.notes.track);
-    else if ('wave' in b) ids.add(b.wave.track);
-  };
-  blocks.forEach(walk);
-  return ids.size === 1 ? ([...ids][0] as string) : null;
-}
-
 /** A group: a panel, its title beside a lit badge in its one track's colour (the lamp's otherwise). */
 function Panel({
   blocks,
   title,
   number,
+  at,
   children,
 }: {
   blocks: readonly Block[];
   title?: string;
   /** Its place among the view's panels, on its badge; none where it's the only one. */
   number?: number;
+  /** Its place in the view, which it's found by (app/agent-panels.ts). */
+  at: string;
   children: ReactNode;
 }) {
   const id = useMemo(() => trackOf(blocks), [blocks]);
   const color = useApp((s) => (id ? s.project?.tracks.find((t) => t.id === id)?.color : undefined));
   return (
-    <div className="v-group" style={color ? ({ '--stripe': color } as CSSProperties) : undefined}>
+    <div className="v-group" data-panel={at} style={color ? ({ '--stripe': color } as CSSProperties) : undefined}>
       {title && (
         <div className="v-title">
           <i aria-hidden="true">{number}</i>
@@ -729,22 +870,6 @@ function Panel({
   );
 }
 
-/** Blocks in turn, the knobs among them side by side, and so the switches; `top`, a view's own: its settings in turn share a panel. */
-export function inTurn(
-  blocks: readonly Block[],
-  top: boolean,
-): { knobs?: true; switches?: true; panel?: true; from: number; blocks: Block[] }[] {
-  const out: { knobs?: true; switches?: true; panel?: true; from: number; blocks: Block[] }[] = [];
-  blocks.forEach((b, i) => {
-    const kind =
-      top && ('slider' in b || 'toggle' in b) ? 'panel' : asKnob(b) ? 'knobs' : 'toggle' in b ? 'switches' : null;
-    const last = out[out.length - 1];
-    if (kind && last?.[kind]) last.blocks.push(b);
-    else out.push({ ...(kind ? { [kind]: true as const } : {}), from: i, blocks: [b] });
-  });
-  return out;
-}
-
 function Blocks({ ctx, blocks, at, top = false }: { ctx: Ctx; blocks: readonly Block[]; at: string; top?: boolean }) {
   // the view's titled panels are numbered, where there's more than one
   const titled = top ? blocks.filter((b) => 'group' in b && b.title) : [];
@@ -753,7 +878,7 @@ function Blocks({ ctx, blocks, at, top = false }: { ctx: Ctx; blocks: readonly B
     const of = (i: number) => `${at}${run.from + i}`;
     if (run.panel)
       return (
-        <Panel key={run.from} blocks={run.blocks}>
+        <Panel key={run.from} blocks={run.blocks} at={`${at}${run.from}`}>
           <Blocks ctx={ctx} blocks={run.blocks} at={`${at}${run.from}~`} />
         </Panel>
       );
@@ -795,7 +920,7 @@ function BlockView({ ctx, block: b, at, number }: { ctx: Ctx; block: Block; at: 
     );
   if ('group' in b)
     return (
-      <Panel blocks={b.group} title={b.title} number={number}>
+      <Panel blocks={b.group} title={b.title} number={number} at={at}>
         <Blocks ctx={ctx} blocks={b.group} at={`${at}.`} />
       </Panel>
     );
@@ -837,6 +962,8 @@ function BlockView({ ctx, block: b, at, number }: { ctx: Ctx; block: Block; at: 
     return <Setting b={b.slider} label={b.label} min={b.min} max={b.max} />;
   }
   if ('toggle' in b) return <Toggle ctx={ctx} b={b.toggle} label={b.label} />;
+  if ('select' in b) return <Select ctx={ctx} b={b.select} label={b.label} />;
+  if ('faders' in b) return <Bank ids={b.faders} />;
   if ('chart' in b)
     return <Chart ctx={ctx} points={b.chart} kind={b.kind} unit={b.unit} min={b.min} max={b.max} ref={b.ref} />;
   if ('notes' in b) return <SpanView ctx={ctx} span={b.notes} wave={false} />;

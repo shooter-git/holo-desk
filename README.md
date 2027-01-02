@@ -700,9 +700,10 @@ data), or picked with the paperclip in the field (on a phone or a tablet, from y
 camera or your files). The reply is a sentence or two under the field, with a button when the agent needs your click:
 to install a pack, send the song to its creation or have the creation render it, bounce the song or export its stems, share
 the screen, take a photo or record from the microphone. Under the reply the agent shows what you'll want
-to do next with its work, composed in the studio's own buttons, switches, sliders and lists: play the
-original against its change, try the versions it made and keep one, set how much, or go to the bars it
-means. Nothing plays or moves until you click, unless you asked to see or hear something.
+to do next with its work, composed in the studio's own buttons, switches, knobs, menus and lists, and
+faders with their meters: play the original against its change, try the versions it made and keep one,
+set how much, balance the tracks as they play, or go to the bars it means. A panel it made stays in its
+message; type its name in the field and that message opens at it. Nothing plays or moves until you click, unless you asked to see or hear something.
 
 **Speak it.** The mic in the field records a request, up to two minutes; hum or sing a melody in
 the middle of it if you like ("add a vocal track to the second verse with this melody, *mm mm mm*, then
@@ -748,9 +749,9 @@ songs keep following Settings › Agent.
 
 **The model and effort** the open song's conversation runs with are on a button in the field ("Opus ·
 Medium"). Press it to pick another model, effort or harness, to pay with a harness's plan or your API key,
-or to go back to "As in Settings". Its border says how much of that account's usage is left: plain at half
-or more, yellow under half, red at a fifth or less; its menu says the percentage, or on an API key what
-you've spent this month. (On a phone on its side it's a line at the top of the page.)
+or to go back to "As in Settings". Beside them, where there's room, is how much of that account's usage is
+left: green from 80%, blue from half, yellow under half, red at a fifth or less (the last two on the button's
+border too). On an API key it's what you've spent this month. (On a phone on its side it's a line at the top of the page.)
 
 **On a desktop**
 

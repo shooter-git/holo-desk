@@ -250,7 +250,7 @@ describe('how a view’s pieces are put together', () => {
     ...(knob ? { knob: true } : {}),
   });
   it('puts settings in turn on one panel at the top, and knobs in turn side by side', async () => {
-    const { inTurn } = await import('../src/ui/AgentView.tsx');
+    const { inTurn } = await import('../src/app/agent-panels.ts');
     const blocks = [{ text: 'a' }, set('t', 'volume'), set('t', 'fx:x:mix', true), { text: 'b' }, set('t', 'pan')];
     expect(inTurn(blocks, true).map((r) => [r.panel ?? false, r.from, r.blocks.length])).toEqual([
       [false, 0, 1],
@@ -272,7 +272,7 @@ describe('how a view’s pieces are put together', () => {
     ]);
   });
   it('puts switches in turn side by side', async () => {
-    const { inTurn } = await import('../src/ui/AgentView.tsx');
+    const { inTurn } = await import('../src/app/agent-panels.ts');
     const on = (param: string) => ({ toggle: { track: 't', param } });
     const runs = inTurn([set('t', 'fx:x:mix', true), on('fx:x:sync'), on('on:x'), { text: 'a' }, on('mute')], false);
     expect(runs.map((r) => [r.switches ?? false, r.from, r.blocks.length])).toEqual([
@@ -299,9 +299,69 @@ describe('how a view’s pieces are put together', () => {
     expect(valueNow(song, [to(3), { do: { ask: 'Another' } }])).toBeNull();
   });
   it('knows a group that’s all one track’s', async () => {
-    const { trackOf } = await import('../src/ui/AgentView.tsx');
+    const { trackOf } = await import('../src/app/agent-panels.ts');
     expect(trackOf([set('t', 'volume'), { row: [{ toggle: { track: 't', param: 'mute' } }] }])).toBe('t');
     expect(trackOf([set('t', 'volume'), { notes: { track: 'u', from: 1, to: 2 } }])).toBeNull();
     expect(trackOf([{ text: 'nothing' }])).toBeNull();
+  });
+  it('stands faders in even rows', async () => {
+    const { stripsAcross } = await import('../src/ui/AgentView.tsx');
+    // (five fit in 330 px)
+    expect([1, 3, 5, 6, 7, 8, 10].map((n) => stripsAcross(n, 330))).toEqual([1, 3, 5, 3, 4, 4, 5]);
+    expect(stripsAcross(4, 10)).toBe(1);
+  });
+});
+
+describe('finding a panel again', () => {
+  const made = (): { song: Project; view: (title: string) => View } => {
+    const song = newProject('Song');
+    const bass = { ...newTrack('Bass', { type: 'synth', preset: 'Fat Mono' }), id: 'trk_bass' };
+    const comp = { ...newPlugin('compressor'), id: 'fx_comp' };
+    bass.channel.inserts = [comp];
+    song.tracks = [bass, { ...newTrack('Drums', { type: 'synth', preset: 'Fat Mono' }), id: 'trk_drums' }];
+    return {
+      song,
+      view: (title) => ({
+        blocks: [
+          { text: 'Before it' },
+          { group: [{ select: { track: 'trk_bass', param: 'listen:fx_comp' } }], title },
+          { slider: { track: 'trk_bass', param: 'volume' } },
+          { faders: ['trk_bass', 'trk_drums', 'master'] },
+        ],
+        versions: {},
+      }),
+    };
+  };
+  it('lists each titled panel and bank once, the newest first', async () => {
+    const { madePanels } = await import('../src/app/agent-panels.ts');
+    const { song, view } = made();
+    const talk = [
+      { job: 'a', at: 1, view: view('Ducking') },
+      { job: 'b', at: 2, view: view('ducking') },
+      { job: 'c', at: 3, view: null },
+      { job: 'd', at: 4, view: { blocks: [{ nonsense: 1 }], versions: {} } as unknown as View },
+    ];
+    const panels = madePanels(talk, song);
+    expect(panels.map((p) => [p.turn, p.at, p.title])).toEqual([
+      ['b', '1', 'ducking'],
+      ['b', '2', 'Faders: Bass, Drums, Stereo Out'],
+    ]);
+    expect(panels[0]?.color).toBe(song.tracks[0]?.color);
+    expect(panels[0]?.words).toMatch(/Bass.*side chain.*Compressor/);
+    expect(panels[1]?.color).toBeUndefined();
+  });
+  it('makes rows of them that say when, and open them', async () => {
+    const { madePanels, panelCommands } = await import('../src/app/agent-panels.ts');
+    const { song, view } = made();
+    const opened: string[] = [];
+    const panels = madePanels([{ job: 'a', at: 1, view: view('Ducking') }], song);
+    const rows = panelCommands(
+      panels,
+      () => 'Yesterday',
+      (p) => opened.push(`${p.turn}:${p.at}`),
+    );
+    expect(rows[0]).toMatchObject({ title: 'Ducking', note: 'Yesterday', keepOpen: true });
+    rows[0]?.run();
+    expect(opened).toEqual(['a:1']);
   });
 });

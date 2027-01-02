@@ -1530,10 +1530,14 @@ with… under a failed reply, on a phone on its side from the line under the pag
 **The picker** (`RunsPicker` and `RunsMenu` in apps/web/src/ui/AgentRuns.tsx; its words in `runsPick`,
 ui/agent-chooser.ts) is the quick way, in the page's field: a button with the mark of the company behind the model
 (`CompanyMark.tsx`), the model and the effort ("Opus ·
-Medium", with "· API" on a key), and the menu it opens over the field (a sheet from the foot of a phone held
+Medium", with "· API" on a key), then what's left, and the menu it opens over the field (a sheet from the foot of a phone held
 upright, in the keyboard's place).
 
-- **Its border says what's left** of the tightest limit the model counts against: plain at half or more,
+- **It has all the room** between the buttons beside it. What's left is at its far end as it fits, measured as its
+  words or width change: "63% left", or "63%", or not at all, before the model's name is cut. Its colour says how
+  much: green from 80%, blue from half, yellow under half, red at a fifth or less. On an API key it's what the key
+  has spent this month, with no colour.
+- **Its border says what's left** too, of the tightest limit the model counts against: plain at half or more,
   yellow under half, red at a fifth or less. An API key has no such share and a harness that doesn't report
   one says nothing, so both stay plain. What stops it is red and said in words beside the model ("Used up",
   "Out of credit", "Key refused", "Not on the host now"). The colour is never the only sign: the button's
@@ -1640,7 +1644,9 @@ server and the studio, and importing only `@holo/session`.
 (a label and a `do`), `choice` (a switch of two to six options: the one clicked stays lit, or where each sets a value, the one
 the song has), `slider` (drawn
 as a knob with `knob`, but for a volume or a send, which travel as faders) and
-`toggle` (bound to a setting), `chart` (points `{y, x?, label?, go?}`, as a `line`, `bars` or `dots`,
+`toggle` (bound to a setting), `select` (a menu: a setting of names, as a filter's type, or with `listen:<plugin>`
+what a plugin listens to, its own sound or any other track or bus), `faders` (up to ten tracks, buses or the
+master, as the Mixer has them: each its level on an upright fader, its live meter, mute and solo), `chart` (points `{y, x?, label?, go?}`, as a `line`, `bars` or `dots`,
 with a `unit`, `min`, `max` and a `ref` line), `notes` and `wave` (a few bars of a track's notes, or its
 recording, as the song is or as a version had it). A recording's `notes` are its sung notes where they play
 now, faint where they were sung when an edit moved them, so a shifted or tuned take shows its edit.
@@ -1649,7 +1655,14 @@ now, faint where they were sung when an edit moved them, so a shifted or tuned t
 plugin's panel, its title beside a lit badge in its track's colour when everything in it is one track's, else the
 lamp's gold, numbered where a view has more than one; settings in turn at the top of a view share a panel, and knobs in turn sit side by side; a
 chart, notes and a waveform are displays, as a plugin window's; its knobs are the plugins' metal ones, and a
-slider has a metal cap.
+slider has a metal cap. A bank of faders that doesn't fit in one row goes into even ones. On a touch screen a fader is
+taken by its cap, and a swipe anywhere else on it scrolls the conversation.
+
+**Finding one again** (`apps/web/src/app/agent-panels.ts`). Nothing a reply shows is pinned anywhere: it stays in the
+message that made it. Typing in the field finds the panels the agent has made on the song (each with a title, and each
+bank of faders) by their titles, tracks and settings, among the studio's commands and at most three at a time, each
+with when it was made. Choosing one opens its message, scrolled to it, and lights it a moment. One made
+again under the same title is listed once, where it was last made.
 
 **Actions** (`do`): `play` (bars `from` to `to` of a version, or of the song as it is, with some tracks
 `solo`; clicked again it stops), `go` (a bar, a track, a region, a track's `notes` from one position to
@@ -1659,8 +1672,9 @@ song again), `command` (one of the bar's commands, by id: the agent reads the li
 and a command added to the bar is the agent's to use too) and `ask` (a next request, sent when clicked).
 
 **Settings** (a slider's, a toggle's, a `set`'s) are a channel's (a track's, a bus's, the master's):
-`volume`, `pan`, `mute`, `solo`, `send:<bus>`, `fx:<plugin>:<param>`, or `on:<plugin>` (on or bypassed).
-The agent names them as `TYPE[#N].PARAM` and `TYPE.on`; `finish` resolves its names to ids
+`volume`, `pan`, `mute`, `solo`, `send:<bus>`, `fx:<plugin>:<param>`, or `on:<plugin>` (on or bypassed);
+a `select` alone also takes `listen:<plugin>` (its side chain).
+The agent names them as `TYPE[#N].PARAM`, `TYPE.on` and `TYPE.sidechain`; `finish` resolves its names to ids
 (`packages/agent/src/tools/present.ts`) and refuses, with the reason, what isn't in the song.
 
 **Versions.** `before` is the restore point taken as the job starts; `version` keeps more as the agent

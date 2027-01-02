@@ -280,6 +280,8 @@ const VIEW_GRAMMAR = [
   '{"choice": [{"label", "do"}]} a switch: the one clicked stays lit',
   '{"slider": setting, "label"?, "min"?, "max"?, "knob"?: true} live while dragged, one undo step a drag; "knob" draws it as a knob (knobs in turn sit side by side), not for a volume or a send',
   '{"toggle": setting, "label"?} on or off',
+  '{"select": setting, "label"?} a menu of a setting\'s names, or with TYPE.sidechain of what the plugin can listen to',
+  '{"faders": [tracks, buses, "master"]} the Mixer\'s: each channel\'s level on an upright fader with its live meter, mute and solo, side by side',
   '{"chart": [{"y", "x"?, "label"?, "go"?} or numbers], "kind"?: "line"|"bars"|"dots", "unit"?, "min"?, "max"?, "ref"?} a click on a point goes to its "go"',
   '{"notes": {"track", "from", "to", "version"?}} bars of a track\'s notes drawn small (a recording\'s as sung, and where edits moved them); {"wave": …} a recording\'s waveform; a click goes there.',
   'Actions ("do"):',

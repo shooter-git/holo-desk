@@ -27,6 +27,7 @@ import { type Company, CompanyMark, companyOf } from './CompanyMark.tsx';
 import { takesKey } from './harness-keys.ts';
 import { choices, effortsFor, runsWith, shown } from './harness-row.ts';
 import { swallowClick } from './menu.tsx';
+import { useSwipeToClose } from './page-swipe.ts';
 
 /**
  * What's left, as the picker says it beside its model and effort: in full, or its figure alone, or not (its
@@ -109,7 +110,7 @@ export function RunsPicker({
   );
 }
 
-const PRESSED = 'button:not(:disabled), input';
+const PRESSED = 'button:not(:disabled), input, select';
 
 /** The menu, over the field (`sheet`: a phone's, from the foot of the screen). */
 export function RunsMenu({
@@ -154,9 +155,12 @@ export function RunsMenu({
 
   const close = useRef(onClose);
   close.current = onClose;
+  // (a phone's sheet: swiped down, as the page is)
+  useSwipeToClose(root, root, 'down', { on: sheet, close: () => close.current(false) });
   useLayoutEffect(() => {
     const el = root.current;
-    const start = el?.querySelector<HTMLElement>('[aria-checked="true"]') ?? el?.querySelector<HTMLElement>(PRESSED);
+    const start =
+      el?.querySelector<HTMLElement>('[aria-checked="true"]') ?? el?.querySelector<HTMLElement>('.runs-row');
     start?.focus({ preventScroll: true });
     start?.scrollIntoView({ block: 'nearest' });
   }, []);
@@ -178,6 +182,8 @@ export function RunsMenu({
         return;
       }
       if (!root.current?.contains(document.activeElement)) return;
+      // (a dropdown's arrows are its own)
+      if (document.activeElement instanceof HTMLSelectElement && e.key !== 'Tab') return;
       const all = [...root.current.querySelectorAll<HTMLElement>(PRESSED)];
       const i = all.indexOf(document.activeElement as HTMLElement);
       const typing = document.activeElement instanceof HTMLInputElement;
@@ -230,6 +236,7 @@ export function RunsMenu({
   const efforts = h && pick ? effortsFor(h, pick.model) : undefined;
   // the effort it runs at: the one chosen, or its model's own default. Choosing that default follows it
   const standard = h && pick ? runsWith(h, pick.model, '').effort : null;
+  const levels = efforts && h && !standard && !h.mustChoose ? ['', ...efforts] : (efforts ?? []);
   const effort = pick ? pick.effort || standard || '' : '';
   // (whose each model is, where the harness runs more than one company's)
   // (a harness with more than a few models has a field to find one by its name)
@@ -251,127 +258,134 @@ export function RunsMenu({
       role="dialog"
       aria-label="What this song’s conversation runs with"
     >
+      {/* (it stays as the rest scrolls: a sheet's Done is always in reach) */}
+      {sheet && <span className="talk-grip" aria-hidden="true" />}
       <div className="runs-head">
         <span>{h?.name ?? runs?.info?.name ?? 'The agent'}</span>
         {line?.usage && <span className={line.usage.warn ? 'warn' : undefined}>{line.usage.text}</span>}
+        {sheet && (
+          <button type="button" className="btn ghost runs-done" onClick={() => close.current(false)}>
+            Done
+          </button>
+        )}
       </div>
-      {pick && h && (
-        <>
-          {many && (
-            <input
-              type="search"
-              className="input runs-typed"
-              aria-label="Find a model"
-              placeholder={`Find one of ${all.length} models`}
-              value={find}
-              autoComplete="off"
-              onChange={(e) => setFind(e.target.value)}
-            />
-          )}
-          {many && !found.length && <div className="runs-note">No model by that name</div>}
-          {h.models?.length ? (
-            <div className="runs-models" role="radiogroup" aria-label="Model">
-              {!h.mustChoose && !find && (
-                <Row
-                  on={pick.model === ''}
-                  label={byDefault(h.defaultModel, `${h.name}’s default`)}
-                  onClick={() => choose({ ...pick, model: '', effort: keepsEffort(h, '', pick.effort) })}
-                />
-              )}
-              {found.map((m) => (
-                <Row
-                  key={m.value}
-                  on={pick.model === m.value}
-                  mark={mixed ? companyOf(h.id, m.value) : undefined}
-                  label={m.label}
-                  // an effort the new model doesn't take goes with the old one
-                  onClick={() => choose({ ...pick, model: m.value, effort: keepsEffort(h, m.value, pick.effort) })}
-                />
-              ))}
-            </div>
-          ) : (
-            <TypedModel key={h.id} offer={pick} onModel={(model) => choose({ ...pick, model })} onError={setError} />
-          )}
-          {!!efforts?.length && (
-            <>
-              <div className="runs-title">Effort</div>
-              <div className="seg runs-seg" role="radiogroup" aria-label="Effort">
-                {(!standard && !h.mustChoose ? ['', ...efforts] : efforts).map((e) => (
-                  // biome-ignore lint/a11y/useSemanticElements: the studio's own segmented buttons, not a form's radios
-                  <button
-                    key={e}
-                    type="button"
-                    role="radio"
-                    aria-checked={effort === e}
-                    className={`btn${effort === e ? ' on' : ''}`}
-                    title={e && e === standard ? `${shown(e)}: this model’s default` : undefined}
-                    onClick={() => choose({ ...pick, effort: e === standard ? '' : e })}
-                  >
-                    {e ? shown(e) : 'Default'}
-                  </button>
+      <div className="runs-body">
+        {pick && h && (
+          <>
+            {many && (
+              <input
+                type="search"
+                className="input runs-typed"
+                aria-label="Find a model"
+                placeholder={`Find one of ${all.length} models`}
+                value={find}
+                autoComplete="off"
+                onChange={(e) => setFind(e.target.value)}
+              />
+            )}
+            {many && !found.length && <div className="runs-note">No model by that name</div>}
+            {h.models?.length ? (
+              <div className="runs-models" role="radiogroup" aria-label="Model">
+                {!h.mustChoose && !find && (
+                  <Row
+                    on={pick.model === ''}
+                    label={byDefault(h.defaultModel, `${h.name}’s default`)}
+                    onClick={() => choose({ ...pick, model: '', effort: keepsEffort(h, '', pick.effort) })}
+                  />
+                )}
+                {found.map((m) => (
+                  <Row
+                    key={m.value}
+                    on={pick.model === m.value}
+                    mark={mixed ? companyOf(h.id, m.value) : undefined}
+                    label={m.label}
+                    // an effort the new model doesn't take goes with the old one
+                    onClick={() => choose({ ...pick, model: m.value, effort: keepsEffort(h, m.value, pick.effort) })}
+                  />
                 ))}
               </div>
-            </>
-          )}
-          {both && (
-            <>
-              <div className="runs-title">Pay with</div>
-              <div className="seg runs-seg" role="radiogroup" aria-label="Pay with">
-                {(['plan', 'key'] as Auth[]).map((auth) => (
-                  // biome-ignore lint/a11y/useSemanticElements: as the efforts
-                  <button
-                    key={auth}
-                    type="button"
-                    role="radio"
-                    aria-checked={both.auth === auth}
-                    className={`btn${both.auth === auth ? ' on' : ''}`}
-                    disabled={!both.can[auth]}
-                    onClick={() => choose({ ...both, auth })}
-                  >
-                    {auth === 'key' ? 'API key' : 'Plan'}
-                  </button>
-                ))}
-              </div>
-            </>
-          )}
-        </>
-      )}
-      {missing && <div className="runs-note">{missing}</div>}
-      {error && (
-        <div className="runs-note warn" role="alert">
-          {error}
-        </div>
-      )}
-      {others.length > 0 && (
-        <>
-          <div className="runs-sep" />
-          <div className="runs-title">Switch to</div>
-          {others.map((r) => (
+            ) : (
+              <TypedModel key={h.id} offer={pick} onModel={(model) => choose({ ...pick, model })} onError={setError} />
+            )}
+            {!!efforts?.length && (
+              <label className="runs-pair">
+                <span>Effort</span>
+                <select
+                  className="select"
+                  aria-label="Effort"
+                  value={effort}
+                  onChange={(e) => choose({ ...pick, effort: e.target.value === standard ? '' : e.target.value })}
+                >
+                  {levels.map((e) => (
+                    <option key={e} value={e}>
+                      {e ? `${shown(e)}${e === standard ? ' (default)' : ''}` : 'Default'}
+                    </option>
+                  ))}
+                  {/* (one kept from before that its model no longer takes: said, never shown as another) */}
+                  {!levels.includes(effort) && <option value={effort}>{shown(effort)} (no longer offered)</option>}
+                </select>
+              </label>
+            )}
+            {both && (
+              <>
+                <div className="runs-title">Pay with</div>
+                <div className="seg runs-seg" role="radiogroup" aria-label="Pay with">
+                  {(['plan', 'key'] as Auth[]).map((auth) => (
+                    // biome-ignore lint/a11y/useSemanticElements: as the efforts
+                    <button
+                      key={auth}
+                      type="button"
+                      role="radio"
+                      aria-checked={both.auth === auth}
+                      className={`btn${both.auth === auth ? ' on' : ''}`}
+                      disabled={!both.can[auth]}
+                      onClick={() => choose({ ...both, auth })}
+                    >
+                      {auth === 'key' ? 'API key' : 'Plan'}
+                    </button>
+                  ))}
+                </div>
+              </>
+            )}
+          </>
+        )}
+        {missing && <div className="runs-note">{missing}</div>}
+        {error && (
+          <div className="runs-note warn" role="alert">
+            {error}
+          </div>
+        )}
+        {others.length > 0 && (
+          <>
+            <div className="runs-sep" />
+            <div className="runs-title">Switch to</div>
+            {others.map((r) => (
+              <Row
+                key={r.h.id}
+                mark={companyOf(r.h.id, '')}
+                label={r.h.name}
+                hint={leftBeside(r, c)}
+                onClick={() => choose(r)}
+              />
+            ))}
+          </>
+        )}
+        {notes.length > 0 && <div className="runs-note">{notes.join('. ')}.</div>}
+        {o.settings && (
+          <>
+            <div className="runs-sep" />
             <Row
-              key={r.h.id}
-              mark={companyOf(r.h.id, '')}
-              label={r.h.name}
-              hint={leftBeside(r, c)}
-              onClick={() => choose(r)}
+              on={!o.own && !draft}
+              label="As in Settings"
+              hint={o.settings.text}
+              onClick={() => {
+                setDraft(null);
+                send('settings');
+              }}
             />
-          ))}
-        </>
-      )}
-      {notes.length > 0 && <div className="runs-note">{notes.join('. ')}.</div>}
-      {o.settings && (
-        <>
-          <div className="runs-sep" />
-          <Row
-            on={!o.own && !draft}
-            label="As in Settings"
-            hint={o.settings.text}
-            onClick={() => {
-              setDraft(null);
-              send('settings');
-            }}
-          />
-        </>
-      )}
+          </>
+        )}
+      </div>
     </div>
   );
   if (!sheet) return menu;
